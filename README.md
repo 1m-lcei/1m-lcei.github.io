@@ -17,7 +17,9 @@ bun run demo         # 4322: 隔離した仮記事のプレビュー
 bun run social-image # 構図を変更したときにOGPを再生成
 ```
 
-`verify` はWindowsでEdge/Firefox、LinuxでChromium/Firefoxを使い、仮記事は隔離コピーで検証する。ビルド後は `bun run test firefox` または `bun run test msedge chromium firefox` で指定できる。結果・画像は `.cache/qa/<ブラウザ>/`。Playwrightブラウザがない場合だけ `bun node_modules/playwright/cli.js install chromium firefox` で取得する。
+`verify` はWindowsでEdge/Firefox、LinuxでChromium/Firefoxを使う。公開記事の一覧・個別ページを照合し、記事0件・複数件の表示と作品の並び替えは、本番データから独立した仮データでも検証する。ビルド後は `bun run test firefox` または `bun run test msedge chromium firefox` でブラウザを指定できる。Playwrightブラウザがない場合だけ `bun node_modules/playwright/cli.js install chromium firefox` で取得する。
+
+検証用のサイトコピーは実行終了時に片付ける。結果・画像は `.cache/qa/<ブラウザ>/` に、同時に開始した追加の実行ではログに表示される `.cache/qa/run-*/<ブラウザ>/` に残る。
 
 ## 編集
 

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cp,
+  lstat,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
-  symlink,
+  realpath,
+  rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:net";
 import path from "node:path";
+import { writeWorkOrderFixture } from "./work-order-fixture.mjs";
 
 export const fixtures = {
   "qa-newer.md": `---
@@ -92,33 +96,127 @@ draft: false
 `,
 };
 
+const ownedFixtures = new Map();
+
+export function watchForInterrupt() {
+  const signals = ["SIGINT", "SIGTERM"];
+  if (process.platform === "win32") signals.push("SIGBREAK");
+  const controller = new AbortController();
+  const stop = () => controller.abort(new Error("Interrupted"));
+  for (const signal of signals) process.on(signal, stop);
+  return {
+    signal: controller.signal,
+    release() {
+      for (const signal of signals) process.off(signal, stop);
+    },
+  };
+}
+
+function assertWithin(directory, target) {
+  const relative = path.relative(directory, target);
+  assert(
+    relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative),
+    `Path must stay inside ${directory}: ${target}`,
+  );
+}
+
+export async function createQaOutput(root) {
+  const directory = path.join(root, ".cache", "qa");
+  await mkdir(directory, { recursive: true });
+  const digest = createHash("sha256")
+    .update(await realpath(root))
+    .digest();
+  const port = 20000 + (digest.readUInt16BE() % 10000);
+  // The OS releases the output lock even if the verification is interrupted.
+  const lock = createServer((socket) => socket.destroy());
+  try {
+    await new Promise((resolve, reject) => {
+      lock.once("error", reject);
+      lock.listen(port, "127.0.0.1", resolve);
+    });
+  } catch (error) {
+    if (error.code !== "EADDRINUSE") throw error;
+    return { directory: await mkdtemp(path.join(directory, "run-")) };
+  }
+  lock.unref();
+  return {
+    directory,
+    release: () => new Promise((resolve) => lock.close(resolve)),
+  };
+}
+
+export async function removePreviewFixture(fixture) {
+  const original = ownedFixtures.get(fixture);
+  assert(original, "Only remove fixtures created by this process");
+  const current = await lstat(fixture, { throwIfNoEntry: false });
+  if (current) {
+    assert(
+      current.isDirectory() &&
+        current.dev === original.dev &&
+        current.ino === original.ino &&
+        (await realpath(fixture)) === fixture,
+      `Fixture was replaced: ${fixture}`,
+    );
+    await rm(fixture, { recursive: true, maxRetries: 3 });
+  }
+  ownedFixtures.delete(fixture);
+}
+
+export async function createFixtureDirectory(root, prefix) {
+  const cache = path.join(await realpath(root), ".cache");
+  const requestedParent = path.dirname(prefix);
+  assertWithin(path.join(root, ".cache"), requestedParent);
+  await mkdir(requestedParent, { recursive: true });
+  const parent = await realpath(requestedParent);
+  assertWithin(cache, parent);
+  const fixture = await mkdtemp(path.join(parent, path.basename(prefix)));
+  ownedFixtures.set(fixture, await lstat(fixture));
+  return fixture;
+}
+
 export async function createPreviewFixture(
   root,
   prefix,
-  { preview = true } = {},
+  { preview = true, posts = fixtures, workOrder = false } = {},
 ) {
   assert(process.versions.bun, "Run previews with Bun");
-  await mkdir(path.dirname(prefix), { recursive: true });
-  const fixture = await mkdtemp(prefix);
-  for (const entry of await readdir(root)) {
-    if (["node_modules", ".cache", ".astro", "dist", ".git"].includes(entry))
-      continue;
-    await cp(path.join(root, entry), path.join(fixture, entry), {
-      recursive: true,
-    });
+  const fixture = await createFixtureDirectory(root, prefix);
+  try {
+    const sourcePosts = path.join(root, "src", "content", "posts");
+    for (const entry of [
+      "astro.config.mjs",
+      "package.json",
+      "tsconfig.json",
+      "public",
+      "src",
+    ]) {
+      await cp(path.join(root, entry), path.join(fixture, entry), {
+        recursive: true,
+        filter: (source) => source !== sourcePosts,
+      });
+    }
+    // Resolve packages from the project while keeping Astro and Vite caches local.
+    await mkdir(path.join(fixture, "node_modules"));
+    const fixturePosts = path.join(fixture, "src", "content", "posts");
+    await mkdir(fixturePosts, { recursive: true });
+    for (const [filename, content] of Object.entries(posts)) {
+      const destination = path.resolve(fixturePosts, filename);
+      assertWithin(fixturePosts, destination);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await writeFile(destination, content, { flag: "wx" });
+    }
+    if (workOrder) await writeWorkOrderFixture(fixture);
+    await buildPreviewFixture(root, fixture, preview);
+    return fixture;
+  } catch (error) {
+    await removePreviewFixture(fixture);
+    throw error;
   }
-  await symlink(
-    path.join(root, "node_modules"),
-    path.join(fixture, "node_modules"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  for (const [filename, content] of Object.entries(fixtures)) {
-    await writeFile(
-      path.join(fixture, "src", "content", "posts", filename),
-      content,
-      { flag: "wx" },
-    );
-  }
+}
+
+async function buildPreviewFixture(root, fixture, preview) {
   if (preview) {
     const layoutPath = path.join(fixture, "src", "layouts", "SiteLayout.astro");
     const layout = await readFile(layoutPath, "utf8");
@@ -159,5 +257,4 @@ export async function createPreviewFixture(
     0,
     `Preview build failed:\n${build.stdout}\n${build.stderr}`,
   );
-  return fixture;
 }

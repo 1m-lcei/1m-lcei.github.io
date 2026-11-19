@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,14 @@ import {
   works,
 } from "../src/data/works.ts";
 import { brandName, siteDescription, siteName } from "../src/lib/site.ts";
-import { createPreviewFixture } from "./preview-content.mjs";
+import {
+  createFixtureDirectory,
+  createPreviewFixture,
+  createQaOutput,
+  removePreviewFixture,
+  watchForInterrupt,
+} from "./preview-content.mjs";
+import { stableFixture } from "./work-order-fixture.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 assert(process.versions.bun, "Run this verification with Bun: bun run test");
@@ -23,39 +30,42 @@ const runtime = {
 const channel =
   process.env.TEST_BROWSER_CHANNEL ||
   (process.platform === "win32" ? "msedge" : "chromium");
+assert(["msedge", "chromium", "firefox"].includes(channel));
 const qaRoot = path.join(root, ".cache", "qa");
-const qa = path.join(qaRoot, channel);
 const base = "/";
-const expectedWorks = [
-  "kuto-measure",
-  "kuto-ladder",
-  "blue-archive-damage",
-  "kuto-glossary",
-  "boring-avatars-sharp",
-  "image-rect-picker",
-  "kuto-nanidasu",
-];
-const newestWorks = [
-  "boring-avatars-sharp",
-  "kuto-measure",
-  "image-rect-picker",
-  "kuto-nanidasu",
-  "kuto-ladder",
-  "blue-archive-damage",
-  "kuto-glossary",
-];
-const oldestWorks = [...newestWorks].reverse();
-const expectedRecommended = [
-  "kuto-measure",
-  "kuto-ladder",
-  "blue-archive-damage",
-  "kuto-glossary",
-];
+const idsOf = (items) => items.map((work) => work.id);
+const recommended = sortRecommendedWorks(works);
+const expectedWorks = idsOf(recommended);
+const newestWorks = idsOf(sortWorksByPublishedAt(works));
+const oldestWorks = idsOf([
+  ...works
+    .filter((work) => work.publishedAt !== null)
+    .sort(
+      (left, right) =>
+        Date.parse(left.publishedAt) - Date.parse(right.publishedAt),
+    ),
+  ...works.filter((work) => work.publishedAt === null),
+]);
+const expectedRecommended = idsOf(
+  recommended.filter((work) => work.recommended),
+);
 const expectedOrders = {
   recommended: expectedWorks,
   newest: newestWorks,
   oldest: oldestWorks,
 };
+const tags = [...new Set(works.flatMap((work) => work.tags))];
+const expectedTagMatches = Object.fromEntries(
+  tags.map((tag) => [
+    tag,
+    idsOf(recommended.filter((work) => work.tags.includes(tag))),
+  ]),
+);
+const sampleTag = tags.includes("記事") ? "記事" : tags[0];
+const matchedInOrder = (tag, mode) =>
+  expectedOrders[mode].filter((id) => expectedTagMatches[tag].includes(id));
+const tagButton = (target, tag) =>
+  target.getByRole("button", { name: tag, exact: true }).first();
 const orderModes = ["recommended", "newest", "oldest"];
 async function assertWorkOrder(target, mode) {
   const button = target.locator("[data-work-sort]");
@@ -83,47 +93,11 @@ async function setWorkOrder(target, mode, activation = "click") {
   }
   assert.fail(`Cannot cycle to order: ${mode}`);
 }
-const expectedPublishedAt = {
-  "boring-avatars-sharp": "2026-10-10T01:20:16Z",
-  "kuto-measure": "2026-09-26T11:06:47Z",
-  "image-rect-picker": "2026-09-23T15:05:57Z",
-  "kuto-nanidasu": "2025-10-10T10:39:51Z",
-  "kuto-ladder": "2025-10-02T11:26:07Z",
-  "blue-archive-damage": "2025-05-11T19:14:04.139+09:00",
-  "kuto-glossary": "2024-11-09T09:33:49Z",
-};
-const expectedDestinations = {
-  "boring-avatars-sharp":
-    "https://1m-lcei.github.io/BoringAvatarsSharp/sandbox/output/",
-  "kuto-measure": "https://1m-lcei.github.io/kuto-measure/",
-  "image-rect-picker": "https://1m-lcei.github.io/image-rect-picker/",
-  "kuto-ladder": "https://1m-lcei.github.io/kuto-ladder/",
-  "kuto-nanidasu": "https://1m-lcei.github.io/kuto-nanidasu/",
-  "blue-archive-damage": "https://zenn.dev/1m_lcei/books/b380b976c908d9",
-  "kuto-glossary":
-    "https://gist.github.com/1m-lcei/651ba5bca28fe41011424302b476c770",
-};
-const expectedTagMatches = {
-  ツール: ["kuto-measure", "kuto-ladder", "image-rect-picker"],
-  診断: ["kuto-nanidasu"],
-  画像: ["boring-avatars-sharp", "image-rect-picker"],
-  ライブラリ: ["boring-avatars-sharp"],
-  "C♯": ["boring-avatars-sharp"],
-  戦術対抗戦: ["kuto-measure", "kuto-ladder", "kuto-glossary", "kuto-nanidasu"],
-  ブルーアーカイブ: [
-    "kuto-measure",
-    "kuto-ladder",
-    "blue-archive-damage",
-    "kuto-glossary",
-    "kuto-nanidasu",
-  ],
-  記事: ["blue-archive-damage", "kuto-glossary"],
-  ダメージ計算: ["blue-archive-damage"],
-};
+
 const checks = [];
 for (const work of works) {
   assert(Object.hasOwn(work, "publishedAt"));
-  assert.equal(work.publishedAt, expectedPublishedAt[work.id]);
+  assert(["http:", "https:"].includes(new URL(work.href).protocol));
   if (work.publishedAt === null) {
     assert.equal(work.publicationSource, null);
   } else {
@@ -137,43 +111,51 @@ for (const work of works) {
     );
   }
 }
-assert.deepEqual(
-  sortWorksByPublishedAt(works).map((work) => work.id),
-  newestWorks,
+assert.equal(
+  new Set(expectedWorks).size,
+  works.length,
+  "Work IDs must be unique",
 );
-assert.deepEqual(
-  sortRecommendedWorks(works).map((work) => work.id),
-  expectedWorks,
-);
-assert.deepEqual(
-  works.filter((work) => work.recommended).map((work) => work.id),
-  expectedRecommended,
-);
-assert.deepEqual(
-  works.find((work) => work.id === "boring-avatars-sharp").tags,
-  ["ライブラリ", "C♯", "画像"],
-);
-const stableFixture = Object.freeze([
-  { id: "unknown-first", publishedAt: null },
-  { id: "equal-jst-first", publishedAt: "2025-05-11T09:00:00+09:00" },
-  { id: "same-day-newer", publishedAt: "2025-05-11T12:00:00Z" },
-  { id: "equal-utc-second", publishedAt: "2025-05-11T00:00:00Z" },
-  { id: "older", publishedAt: "2024-11-09T09:33:49Z" },
-  { id: "unknown-second", publishedAt: null },
-  { id: "between-equals", publishedAt: "2025-05-11T00:00:00.001Z" },
-]);
-const stableBefore = structuredClone(stableFixture);
-assert.deepEqual(
-  sortWorksByPublishedAt(stableFixture).map((work) => work.id),
-  [
+const fixtureOrders = {
+  newest: [
     "same-day-newer",
     "between-equals",
     "equal-jst-first",
     "equal-utc-second",
+    "equal-utc-third",
     "older",
     "unknown-first",
     "unknown-second",
   ],
+  oldest: [
+    "older",
+    "equal-jst-first",
+    "equal-utc-second",
+    "equal-utc-third",
+    "between-equals",
+    "same-day-newer",
+    "unknown-first",
+    "unknown-second",
+  ],
+  recommended: [
+    "same-day-newer",
+    "equal-utc-second",
+    "unknown-first",
+    "between-equals",
+    "equal-jst-first",
+    "equal-utc-third",
+    "older",
+    "unknown-second",
+  ],
+};
+const stableBefore = structuredClone(stableFixture);
+assert.deepEqual(
+  idsOf(sortWorksByPublishedAt(stableFixture)),
+  fixtureOrders.newest,
+);
+assert.deepEqual(
+  idsOf(sortRecommendedWorks(stableFixture)),
+  fixtureOrders.recommended,
 );
 assert.deepEqual(
   stableFixture,
@@ -187,12 +169,6 @@ assert.throws(
 checks.push(
   "Publication timestamps and sources are explicit; newer instants sort first, equal instants across time zones and unknown dates keep their input order",
 );
-await mkdir(qa, { recursive: true });
-const browserTemp = path.join(qa, "browser-temp");
-await mkdir(browserTemp, { recursive: true });
-process.env.TEMP = browserTemp;
-process.env.TMP = browserTemp;
-process.env.TMPDIR = browserTemp;
 await stat(path.join(root, "dist", "index.html"));
 
 async function serve(directory) {
@@ -229,7 +205,10 @@ async function serve(directory) {
       response.end(await readFile(path.join(directory, "404.html")));
     }
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const origin = `http://127.0.0.1:${server.address().port}`;
   return {
     origin,
@@ -237,63 +216,133 @@ async function serve(directory) {
   };
 }
 
-async function testFixture(variable, prefix, options) {
-  const existing = process.env[variable];
-  if (!existing)
-    return createPreviewFixture(root, path.join(qa, prefix), options);
-  const relative = path.relative(qaRoot, path.resolve(existing));
+async function qaCachePath(directory) {
+  const resolved = await realpath(directory);
+  const relative = path.relative(qaRoot, resolved);
   assert(
-    !relative.startsWith("..") && !path.isAbsolute(relative),
-    "Fixture must stay in the QA cache",
+    relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative),
+    "Browser check paths must stay in the QA cache",
   );
-  await stat(path.join(existing, "dist", "index.html"));
-  return existing;
+  return resolved;
 }
-const fixture = await testFixture("TEST_CONTENT_FIXTURE", "content-");
-const metadataFixture = await testFixture(
-  "TEST_METADATA_FIXTURE",
-  "metadata-",
-  {
-    preview: false,
-  },
-);
-checks.push("Markdown articles build in an isolated copy");
 
-const sites = await Promise.all([
-  serve(path.join(root, "dist")),
-  serve(path.join(fixture, "dist")),
-]);
+const ownedFixtures = [];
+const sites = [];
+let output;
 let browser;
+const interrupt = watchForInterrupt();
 const externalRequests = [];
 const errors = [];
 try {
-  const browserType = channel === "firefox" ? firefox : chromium;
-  browser = await browserType.launch(
-    ["chromium", "firefox"].includes(channel) ? {} : { channel },
+  output = process.env.TEST_QA_OUTPUT
+    ? { directory: await qaCachePath(process.env.TEST_QA_OUTPUT) }
+    : await createQaOutput(root);
+  const qa = path.join(output.directory, channel);
+  await mkdir(qa, { recursive: true });
+
+  async function testFixture(variable, prefix, options) {
+    interrupt.signal.throwIfAborted();
+    const existing = process.env[variable];
+    if (existing) {
+      const fixture = await qaCachePath(existing);
+      await stat(path.join(fixture, "dist", "index.html"));
+      return fixture;
+    }
+    const fixture = await createPreviewFixture(
+      root,
+      path.join(qa, prefix),
+      options,
+    );
+    ownedFixtures.push(fixture);
+    return fixture;
+  }
+  const fixture = await testFixture("TEST_CONTENT_FIXTURE", "content-", {
+    workOrder: true,
+  });
+  const metadataFixture = await testFixture(
+    "TEST_METADATA_FIXTURE",
+    "metadata-",
+    {
+      preview: false,
+    },
   );
-  const context = await browser.newContext({
+  const emptyFixture = await testFixture("TEST_EMPTY_FIXTURE", "empty-", {
+    preview: false,
+    posts: {},
+  });
+  checks.push("Markdown articles build in isolated copies");
+
+  for (const directory of [root, fixture, emptyFixture]) {
+    sites.push(await serve(path.join(directory, "dist")));
+  }
+  const browserTemp = await createFixtureDirectory(
+    root,
+    path.join(qa, "browser-temp-"),
+  );
+  ownedFixtures.push(browserTemp);
+  process.env.TEMP = browserTemp;
+  process.env.TMP = browserTemp;
+  process.env.TMPDIR = browserTemp;
+  interrupt.signal.throwIfAborted();
+  const browserType = channel === "firefox" ? firefox : chromium;
+  browser = await browserType.launch({
+    channel: channel === "msedge" ? channel : undefined,
+    handleSIGINT: false,
+    handleSIGTERM: false,
+  });
+  interrupt.signal.throwIfAborted();
+  interrupt.signal.addEventListener(
+    "abort",
+    () => {
+      void browser.close().catch(() => {});
+    },
+    { once: true },
+  );
+  function isLocal(url) {
+    const { origin } = new URL(url);
+    return sites.some((site) => origin === site.origin);
+  }
+  async function localContext(options) {
+    const context = await browser.newContext({
+      ...options,
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) => {
+      const url = route.request().url();
+      if (isLocal(url)) return route.continue();
+      externalRequests.push(url);
+      return route.abort();
+    });
+    return context;
+  }
+  const context = await localContext({
     viewport: { width: 1440, height: 1000 },
     colorScheme: "light",
     locale: "ja-JP",
     reducedMotion: "reduce",
   });
-  await context.route("**/*", (route) => {
-    const url = new URL(route.request().url());
-    if (
-      ["http:", "https:"].includes(url.protocol) &&
-      !sites.some((site) => url.origin === site.origin)
-    ) {
-      externalRequests.push(url.href);
-      return route.abort();
-    }
-    return route.continue();
-  });
+  function getLocalResource(url) {
+    assert(isLocal(url), `Unexpected resource origin: ${url}`);
+    return context.request.get(url, { maxRedirects: 0 });
+  }
   const page = await context.newPage();
   page.on("pageerror", (error) => errors.push(error.message));
   const main = `${sites[0].origin}${base}`;
+  async function assertLocalOnly(target) {
+    // The second hostname still points to loopback if interception ever regresses.
+    const probe = new URL("qa-network-probe", main);
+    probe.hostname = "localhost";
+    const before = externalRequests.length;
+    await assert.rejects(target.goto(probe.href));
+    assert.deepEqual(externalRequests.splice(before), [probe.href]);
+  }
   const contentSite = `${sites[1].origin}${base}`;
+  const emptySite = `${sites[2].origin}${base}`;
 
-  const metadataPage = await browser.newPage();
+  const metadataContext = await localContext({ javaScriptEnabled: false });
+  const metadataPage = await metadataContext.newPage();
   await metadataPage.route("**/*", (route) => route.abort());
   async function checkMetadata(file, expected) {
     await metadataPage.setContent(await readFile(file, "utf8"), {
@@ -309,7 +358,7 @@ try {
       );
       return {
         lang: document.documentElement.lang,
-        title: document.title,
+        title: document.querySelector("head title")?.textContent || "",
         titles: document.querySelectorAll("head title").length,
         keys,
         meta: Object.fromEntries(
@@ -367,7 +416,21 @@ try {
     assert.deepEqual(state.canonical, expected.url ? [expected.url] : []);
     assert.equal(state.meta["og:url"], expected.url);
     assert.equal(state.meta.robots, expected.noindex ? "noindex" : undefined);
-    assert.equal(state.meta["article:published_time"], expected.publishedTime);
+    const publishedTime = state.meta["article:published_time"];
+    if (expected.publishedDate !== undefined) {
+      assert(publishedTime, "Article publication timestamp is required");
+      const date = new Date(publishedTime);
+      assert.equal(date.toISOString(), publishedTime);
+      assert.equal(
+        new Intl.DateTimeFormat("en-CA", {
+          dateStyle: "short",
+          timeZone: "Asia/Tokyo",
+        }).format(date),
+        expected.publishedDate,
+      );
+    } else {
+      assert.equal(publishedTime, expected.publishedTime);
+    }
     return state;
   }
   const homepageMeta = {
@@ -376,15 +439,111 @@ try {
     url: "https://1m-lcei.github.io/",
   };
   await checkMetadata(path.join(root, "dist", "index.html"), homepageMeta);
+  const articleListPath = `${base}articles/`;
+  const articleDirectory = path.join(root, "dist", "articles");
   const articleListMeta = await checkMetadata(
-    path.join(root, "dist", "articles", "index.html"),
-    {
-      url: "https://1m-lcei.github.io/articles/",
-    },
+    path.join(articleDirectory, "index.html"),
+    { url: new URL(articleListPath, homepageMeta.url).href },
   );
   assert.notEqual(articleListMeta.title, homepageMeta.title);
   checks.push(
     "Built homepage and article-list metadata is unique, uses the Pages canonical and absolute social image metadata",
+  );
+  const productionArticles = await metadataPage
+    .locator("[data-article-tags]")
+    .evaluateAll((cards) =>
+      cards.map((card) => ({
+        href: card.querySelector(".article-link").getAttribute("href"),
+        title: card.querySelector(".article-link").textContent,
+        description: card.querySelector(".article-summary > p").textContent,
+        date: card.querySelector("time").getAttribute("datetime"),
+        tags: JSON.parse(card.dataset.articleTags),
+        displayedTags: Array.from(
+          card.querySelectorAll(".article-tags li"),
+          (tag) => tag.textContent,
+        ),
+      })),
+    );
+  const productionArticlePaths = productionArticles.map(({ href }) => href);
+  const productionDetails = new Map();
+  for await (const file of new Bun.Glob("**/index.html").scan({
+    cwd: articleDirectory,
+    onlyFiles: true,
+  })) {
+    const segments = file.split(/[\\/]/).slice(0, -1);
+    if (segments.length === 0) continue;
+    const slug = segments.map(encodeURIComponent).join("/");
+    productionDetails.set(`${articleListPath}${slug}/`, {
+      id: segments.join("/"),
+      file: path.join(articleDirectory, file),
+    });
+  }
+  assert.deepEqual(
+    [...productionArticlePaths].sort(),
+    [...productionDetails.keys()].sort(),
+    "Production article list and generated detail routes must match",
+  );
+  const productionArticleOrder = [];
+  for (const {
+    href,
+    title,
+    description,
+    date,
+    tags,
+    displayedTags,
+  } of productionArticles) {
+    const detail = productionDetails.get(href);
+    const metadata = await checkMetadata(detail.file, {
+      title: `${title} | ${siteName}`,
+      description,
+      url: new URL(href, homepageMeta.url).href,
+      type: "article",
+      publishedDate: date,
+    });
+    assert.deepEqual(displayedTags, tags);
+    const header = await metadataPage
+      .locator(".article-page > .article-header")
+      .evaluate((node) => ({
+        title: node.querySelector("h1").textContent,
+        description: node.querySelector(".article-introduction").textContent,
+        date: node.querySelector("time").getAttribute("datetime"),
+        tags: Array.from(
+          node.querySelectorAll(".article-tags li"),
+          (tag) => tag.textContent,
+        ),
+      }));
+    assert.deepEqual(header, { title, description, date, tags }, href);
+    assert.equal(
+      await metadataPage.locator(".article-page > .prose").count(),
+      1,
+    );
+    assert.equal(await metadataPage.locator(".preview-notice").count(), 0);
+    assert.deepEqual(
+      await metadataPage
+        .locator("main > .article-navigation a, .article-page > .article-end a")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
+      [articleListPath, articleListPath],
+    );
+    productionArticleOrder.push({
+      href,
+      id: detail.id,
+      publishedAt: Date.parse(metadata.meta["article:published_time"]),
+    });
+  }
+  assert.deepEqual(
+    productionArticlePaths,
+    productionArticleOrder
+      .sort((a, b) => b.publishedAt - a.publishedAt || a.id.localeCompare(b.id))
+      .map(({ href }) => href),
+  );
+  const sampleArticlePaths = [
+    "qa-newer",
+    "qa-older",
+    "qa-tools",
+    "qa-archive",
+  ].map((id) => `${articleListPath}${id}/`);
+  checks.push(
+    "Production article list matches the generated routes, content metadata and publication order",
   );
   const notFoundMeta = await checkMetadata(
     path.join(root, "dist", "404.html"),
@@ -438,7 +597,7 @@ try {
       },
     );
   }
-  await metadataPage.close();
+  await metadataContext.close();
   checks.push(
     "Isolated published and preview article HTML preserves escaped titles/descriptions and correct article metadata",
   );
@@ -493,15 +652,20 @@ try {
             node.getAttribute("srcset"),
         ),
       );
+    const documentUrl = new URL(page.url());
     for (const value of new Set(urls)) {
-      const url = new URL(value, page.url());
-      if (!sites.some((site) => url.origin === site.origin)) continue;
+      const url = new URL(value, documentUrl);
+      if (!isLocal(url)) continue;
       assert(url.pathname.startsWith(base), `URL lost Pages base: ${url}`);
       assert(
         !url.pathname.startsWith("/kei-pinboard/"),
         `Legacy project path remains: ${url}`,
       );
-      if (url.hash && url.pathname === new URL(page.url()).pathname) {
+      if (
+        url.hash &&
+        url.origin === documentUrl.origin &&
+        url.pathname === documentUrl.pathname
+      ) {
         assert(
           await page.evaluate(
             (id) => document.getElementById(id) !== null,
@@ -511,12 +675,30 @@ try {
         );
         continue;
       }
-      const response = await context.request.get(url.href);
+      const response = await getLocalResource(url.href);
       assert.equal(
         response.status(),
         200,
         `Missing local link or asset: ${url}`,
       );
+      if (url.hash) {
+        const mime = response.headers()["content-type"].split(";")[0];
+        if (mime !== "text/html" && mime !== "image/svg+xml") continue;
+        assert(
+          await page.evaluate(
+            ({ markup, mime, id }) =>
+              new DOMParser()
+                .parseFromString(markup, mime)
+                .getElementById(id) !== null,
+            {
+              markup: await response.text(),
+              mime,
+              id: decodeURIComponent(url.hash.slice(1)),
+            },
+          ),
+          `Missing anchor: ${url}`,
+        );
+      }
     }
     const images = await page
       .locator("img")
@@ -554,7 +736,7 @@ try {
       parsed.pathname.startsWith(base),
       `Texture URL lost Pages base: ${url}`,
     );
-    const response = await context.request.get(url);
+    const response = await getLocalResource(url);
     assert.equal(response.status(), 200, `Missing texture: ${url}`);
     assert.match(response.headers()["content-type"], /image\/webp/);
     assert((await response.body()).length > 0);
@@ -569,24 +751,20 @@ try {
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.work)),
     expectedWorks,
   );
-  for (const [id, publishedAt] of Object.entries(expectedPublishedAt)) {
+  for (const { id, publishedAt, href } of works) {
+    const item = page.locator(`[data-work-card="${id}"]`).locator("..");
     assert.equal(
-      await page
-        .locator(`[data-work-card="${id}"]`)
-        .locator("..")
-        .getAttribute("data-work-published-at"),
+      await item.getAttribute("data-work-published-at"),
       publishedAt,
+    );
+    assert.equal(
+      await page.locator(`[data-work="${id}"]`).getAttribute("href"),
+      href,
     );
   }
   checks.push(
-    "Built HTML renders all seven works with recommendations first, then verified publication order including the recommended glossary",
+    "Built cards follow catalog destinations, publication instants and recommended order",
   );
-  for (const id of expectedWorks) {
-    assert.equal(
-      await page.locator(`[data-work='${id}']`).getAttribute("href"),
-      expectedDestinations[id],
-    );
-  }
   assert.equal(await page.locator("[data-article-list] a").count(), 0);
   assert.equal(await page.locator("[data-empty-articles]").count(), 0);
   assert.equal(
@@ -610,7 +788,7 @@ try {
     0,
   );
   assert.equal(await page.locator("a button").count(), 0);
-  const socialResponse = await context.request.get(
+  const socialResponse = await getLocalResource(
     new URL("/og/works-board.png", main).href,
   );
   assert.equal(socialResponse.status(), 200);
@@ -667,6 +845,19 @@ try {
       await card.locator("[data-work-tag]").allTextContents(),
       work.tags,
     );
+    const date = card.locator(".work-publication time");
+    const showsDate = work.tags.includes("記事") && work.publishedAt !== null;
+    assert.equal(await date.count(), showsDate ? 1 : 0);
+    if (showsDate) {
+      assert.equal(await date.getAttribute("datetime"), work.publishedAt);
+      assert.equal(
+        await date.textContent(),
+        new Intl.DateTimeFormat("ja-JP", {
+          timeZone: "Asia/Tokyo",
+          dateStyle: "long",
+        }).format(new Date(work.publishedAt)),
+      );
+    }
     assert.equal(await card.locator(".card-bottom svg").count(), 1);
     assert(
       (await card.locator(".work-tags").boundingBox()).y >=
@@ -703,7 +894,7 @@ try {
     "Tape should have no highlight gradients",
   );
   await localLinksAndAssets();
-  const brandSpriteResponse = await context.request.get(
+  const brandSpriteResponse = await getLocalResource(
     new URL(`${base}article-icons.svg`, page.url()).href,
   );
   assert.equal(brandSpriteResponse.status(), 200);
@@ -732,18 +923,18 @@ try {
       normalizeMarkup(gistSource.match(/<path[\s\S]*?\/>/)[0]),
     ),
   );
-  for (const [id, symbol] of [
-    ["blue-archive-damage", "zenn"],
-    ["kuto-glossary", "gist"],
-  ]) {
-    const icon = page.locator(`[data-work-card="${id}"] .work-icon svg`);
-    assert.equal(await icon.count(), 1);
-    assert.equal(await icon.getAttribute("aria-hidden"), "true");
+  for (const work of works) {
+    const icon = page.locator(`[data-work-card="${work.id}"] .work-icon`);
+    const href = `${base}${work.icon.replace(/^\/+/, "")}`;
+    if (!work.icon.includes("#")) {
+      const img = icon.locator("img");
+      assert.equal(await img.getAttribute("src"), href);
+      assert.equal(await img.getAttribute("alt"), "");
+      continue;
+    }
+    assert.equal(await icon.locator("svg").getAttribute("aria-hidden"), "true");
     const use = icon.locator("use");
-    assert.equal(
-      await use.getAttribute("href"),
-      `${base}article-icons.svg#${symbol}`,
-    );
+    assert.equal(await use.getAttribute("href"), href);
     const bounds = await use.evaluate((node) => {
       const box = node.getBBox();
       return { width: box.width, height: box.height };
@@ -756,7 +947,7 @@ try {
   checks.push(
     "Article icons use local SVG symbols with the unchanged blue Zenn logo and black Octicons code paths",
   );
-  const flowerResponse = await context.request.get(
+  const flowerResponse = await getLocalResource(
     new URL(`${base}hanamaru.svg`, main).href,
   );
   assert.equal(flowerResponse.status(), 200);
@@ -919,7 +1110,7 @@ try {
     const heights = metrics.map((metric) => metric.frameHeight);
     assert(
       Math.max(...heights) - Math.min(...heights) < 0.1,
-      `All seven image frames must have equal CSS heights at ${label}`,
+      `All image frames must have equal CSS heights at ${label}`,
     );
     for (const metric of metrics) {
       const preview = works.find((work) => work.id === metric.id).preview;
@@ -963,13 +1154,13 @@ try {
     }
     frameMetrics.push({ label, metrics });
   }
-  assert.deepEqual(
-    works.find((work) => work.id === "blue-archive-damage").preview.crop,
-    { x: 0, y: 360, width: 500, height: 340 },
-  );
+  for (const { preview } of works) {
+    if (preview.png === "articles/screenshots/blue-archive-damage.png")
+      assert.deepEqual(preview.crop, { x: 0, y: 360, width: 500, height: 340 });
+  }
   await verifyImageFrames("desktop");
   checks.push(
-    "All seven image frames have equal heights, preserve proportional source crops, and retain the complete book title panel",
+    "All image frames have equal heights, preserve proportional source crops, and retain the complete book title panel",
   );
   const imageMetrics = [];
   for (const work of works) {
@@ -998,7 +1189,7 @@ try {
     assert.equal(await img.getAttribute("height"), String(work.preview.height));
     assert.equal(await img.getAttribute("alt"), work.preview.alt);
     assert.equal(await img.getAttribute("loading"), "lazy");
-    const sourceResponse = await context.request.get(state.src);
+    const sourceResponse = await getLocalResource(state.src);
     assert.match(sourceResponse.headers()["content-type"], /image\/avif/);
     const formats = {};
     for (const format of ["png", "avif"]) {
@@ -1029,7 +1220,7 @@ try {
     JSON.stringify(imageMetrics, null, 2),
   );
   checks.push(
-    "All seven pictures select AVIF, reserve dimensions, retain exact PNG/AVIF bytes and avoid source-pixel enlargement",
+    "All pictures select AVIF, reserve dimensions, retain exact PNG/AVIF bytes and avoid source-pixel enlargement",
   );
   await noOverflow("Desktop");
   await page.screenshot({
@@ -1041,28 +1232,20 @@ try {
     fullPage: true,
   });
 
-  const fallbackContext = await browser.newContext({
+  const fallbackContext = await localContext({
     viewport: { width: 1440, height: 1000 },
   });
   const fallbackRequests = [];
   fallbackContext.on("request", (request) =>
     fallbackRequests.push(request.url()),
   );
-  await fallbackContext.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== sites[0].origin) return route.abort();
-    if (route.request().resourceType() === "document") {
-      const response = await route.fetch();
-      const html = await response.text();
-      return route.fulfill({
-        response,
-        body: html.replaceAll(
-          'type="image/avif"',
-          'type="image/x-unsupported"',
-        ),
-      });
-    }
-    return route.continue();
+  await fallbackContext.route(main, async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    const html = await response.text();
+    return route.fulfill({
+      response,
+      body: html.replaceAll('type="image/avif"', 'type="image/x-unsupported"'),
+    });
   });
   const fallbackPage = await fallbackContext.newPage();
   await fallbackPage.goto(main);
@@ -1078,7 +1261,7 @@ try {
     assert.equal(state.width, work.preview.width);
     assert.equal(state.height, work.preview.height);
     assert.match(
-      (await fallbackContext.request.get(state.src)).headers()["content-type"],
+      (await getLocalResource(state.src)).headers()["content-type"],
       /image\/png/,
     );
   }
@@ -1092,7 +1275,7 @@ try {
   });
   await fallbackContext.close();
   checks.push(
-    "All seven native picture fallbacks select and decode PNG when AVIF MIME support is unavailable",
+    "All native picture fallbacks select and decode PNG when AVIF MIME support is unavailable",
   );
   const firstCard = await page.locator(".work-card").first().boundingBox();
   await page.screenshot({
@@ -1281,10 +1464,11 @@ try {
       startAngles.every((angle) => Math.abs(Math.abs(angle) - 0.85) < 0.001),
       "The starting tilt must be set before any paint",
     );
-    assert.equal(
-      new Set(startAngles.map(Math.sign)).size,
-      2,
-      "Starting sides alternate",
+    assert(
+      startAngles.every(
+        (angle, index) => Math.sign(angle) === (index % 2 ? -1 : 1),
+      ),
+      "Starting sides alternate in display order",
     );
     await observeCardSway(page, `Sway ${width}px`);
     motionMetrics.at(-1).startAngles = startAngles;
@@ -1295,7 +1479,7 @@ try {
   }
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(main);
+  await page.goto(`${contentSite}qa-work-order/`);
   await page.evaluate(() => {
     const root = document.querySelector("[data-work-filter]");
     const article = root.querySelector('[data-work-tag="記事"]');
@@ -1307,28 +1491,28 @@ try {
       clear.click();
     }
     clear.click();
-    root.querySelector('[data-work="kuto-measure"]').focus();
+    root.querySelector('[data-work="equal-jst-first"]').focus();
     article.click();
     while (sort.dataset.workSortOrder !== "oldest") sort.click();
   });
   await page.waitForFunction(
-    () => document.querySelectorAll(".work-card.work-swing").length === 2,
+    () => document.querySelectorAll(".work-card.work-swing").length === 4,
   );
   assert.deepEqual(
     await page
       .locator(".work-card:visible")
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.workCard)),
-    ["kuto-glossary", "blue-archive-damage"],
+    ["older", "between-equals", "same-day-newer", "unknown-first"],
   );
   assert.deepEqual(
     await page
       .locator("[data-work-card]")
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.workCard)),
-    oldestWorks,
+    fixtureOrders.oldest,
   );
   assert.equal(
     await page.locator('[data-work-tag="記事"][aria-pressed="true"]').count(),
-    2,
+    4,
   );
   assert.equal(
     await page.locator("[data-work-sort]").getAttribute("data-work-sort-order"),
@@ -1352,7 +1536,7 @@ try {
     await page
       .locator(".work-card:visible")
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.workCard)),
-    ["kuto-glossary", "blue-archive-damage"],
+    ["older", "between-equals", "same-day-newer", "unknown-first"],
   );
   checks.push(
     "Rapid filter/sort/clear is coalesced, preserves final DOM/tag/sort state, leaves hidden cards without animation and restores visible focus",
@@ -1383,6 +1567,57 @@ try {
   );
   checks.push(
     "Reduced motion immediately stops active sway, disables subsequent switches and does not replay motion when the preference changes back",
+  );
+  // Read the starting transform synchronously, before the first animation frame.
+  await page.goto(main);
+  for (const tag of Object.keys(expectedTagMatches)) {
+    const angles = await page.evaluate((tag) => {
+      const button = Array.from(
+        document.querySelectorAll("[data-work-tag]"),
+      ).find((button) => button.dataset.workTag === tag);
+      button.click();
+      const starts = Array.from(
+        document.querySelectorAll("[data-work-item]:not([hidden]) .work-card"),
+        (card) => Math.sign(new DOMMatrix(getComputedStyle(card).transform).b),
+      );
+      button.click();
+      return starts;
+    }, tag);
+    assert.deepEqual(
+      angles,
+      angles.map((_, i) => (i % 2 ? -1 : 1)),
+    );
+  }
+  await page.waitForFunction(
+    () => !document.querySelector(".work-swing, .work-swing-start"),
+  );
+  for (const specialMedia of [{ media: "print" }, { forcedColors: "active" }]) {
+    await page.emulateMedia(specialMedia);
+    await page.emulateMedia({ media: "screen", forcedColors: "none" });
+    assert.equal(
+      await activeSways(page),
+      0,
+      "Returning to screen must not replay a finished sway",
+    );
+    await page.locator("[data-work-sort]").click();
+    await page.emulateMedia(specialMedia);
+    await page.waitForFunction(
+      () => !document.querySelector(".work-swing, .work-swing-start"),
+    );
+    await page.locator("[data-work-sort]").evaluate((button) => button.click());
+    assert.equal(
+      await page.locator(".work-swing, .work-swing-start").count(),
+      0,
+    );
+    await page.emulateMedia({ media: "screen", forcedColors: "none" });
+    assert.equal(
+      await activeSways(page),
+      0,
+      "Interrupted sway must stay stopped",
+    );
+  }
+  checks.push(
+    "Filtered cards alternate their initial tilt; print and forced colors stop motion without replay",
   );
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(main);
@@ -1494,64 +1729,46 @@ try {
       .locator(".work-card:visible")
       .evaluateAll((nodes) => nodes.map((node) => node.dataset.workCard));
   }
-  const toolTag = page.locator('[data-work-tag="ツール"]').first();
   const beforeTagInteractionUrl = page.url();
-  await toolTag.focus();
-  await page.keyboard.press("Space");
-  assert.deepEqual(await visibleWorkIds(), expectedTagMatches.ツール);
-  assert.equal(
-    await page.locator('[data-work-tag][aria-pressed="true"]').count(),
-    3,
-  );
-  assert(
-    (await page.locator("[data-work-announcement]").textContent()).includes(
-      "3件",
-    ),
-  );
-  assert.equal(
-    page.url(),
-    beforeTagInteractionUrl,
-    "A tag must preserve the exact URL, including the skip-link fragment",
-  );
-  await page
-    .locator('[data-work-card="kuto-measure"] [data-work-tag="戦術対抗戦"]')
-    .click();
-  assert.deepEqual(await visibleWorkIds(), [
-    "kuto-measure",
-    "kuto-ladder",
-    "kuto-glossary",
-    "kuto-nanidasu",
-  ]);
-  assert.equal(
-    await page.locator('[data-work-tag="ツール"][aria-pressed="true"]').count(),
-    0,
-  );
-  await audit("Work category selection");
-  const diagnosisTag = page.locator('[data-work-tag="診断"]');
-  await diagnosisTag.focus();
-  await page.keyboard.press("Enter");
-  assert.deepEqual(await visibleWorkIds(), ["kuto-nanidasu"]);
-  assert.equal(page.url(), beforeTagInteractionUrl);
-  await page.locator("[data-clear-work-filter]").click();
-  assert.deepEqual(await visibleWorkIds(), expectedWorks);
-  assert(
-    await diagnosisTag.evaluate((node) => node === document.activeElement),
-  );
-  assert.equal(
-    await page.locator('[data-work-tag][aria-pressed="true"]').count(),
-    0,
-  );
-  assert(!(await page.locator("[data-work-filter-status]").isVisible()));
-  const imageTag = page.locator('[data-work-tag="画像"]').first();
-  await imageTag.click();
-  assert.deepEqual(await visibleWorkIds(), expectedTagMatches.画像);
-  await imageTag.click();
-  assert.deepEqual(await visibleWorkIds(), expectedWorks);
+  const sampleWork =
+    recommended.find((work) => work.tags.length > 1) ??
+    recommended.find((work) => work.tags.length);
+  if (sampleWork) {
+    const [first, second] = sampleWork.tags;
+    const card = page.locator(`[data-work-card="${sampleWork.id}"]`);
+    const firstButton = tagButton(card, first);
+    await firstButton.focus();
+    await page.keyboard.press("Space");
+    assert.deepEqual(await visibleWorkIds(), expectedTagMatches[first]);
+    assert.equal(
+      await page.locator('[data-work-tag][aria-pressed="true"]').count(),
+      expectedTagMatches[first].length,
+    );
+    assert(
+      (await page.locator("[data-work-announcement]").textContent()).includes(
+        `${expectedTagMatches[first].length}件`,
+      ),
+    );
+    assert.equal(page.url(), beforeTagInteractionUrl);
+    const trigger = second ? tagButton(card, second) : firstButton;
+    if (second) {
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      assert.deepEqual(await visibleWorkIds(), expectedTagMatches[second]);
+      assert.equal(await firstButton.getAttribute("aria-pressed"), "false");
+    }
+    await audit("Work category selection");
+    await page.locator("[data-clear-work-filter]").click();
+    assert.deepEqual(await visibleWorkIds(), expectedWorks);
+    assert(await trigger.evaluate((node) => node === document.activeElement));
+    assert.equal(
+      await page.locator('[data-work-tag][aria-pressed="true"]').count(),
+      0,
+    );
+    assert(!(await page.locator("[data-work-filter-status]").isVisible()));
+  }
   for (const [tag, ids] of Object.entries(expectedTagMatches)) {
-    const button = page
-      .locator("[data-work-tag]")
-      .filter({ hasText: tag })
-      .first();
+    const button = tagButton(page, tag);
     await button.focus();
     await page.keyboard.press("Enter");
     assert.deepEqual(
@@ -1570,7 +1787,7 @@ try {
     assert(!(await page.locator("[data-work-filter-status]").isVisible()));
   }
   checks.push(
-    "All nine classifications filter seven works, toggle, clear and restore focus without navigation",
+    "All classifications filter the catalog, toggle, clear and restore focus without navigation",
   );
 
   const sortButton = initialSort;
@@ -1643,10 +1860,7 @@ try {
   );
 
   for (const [tag, ids] of Object.entries(expectedTagMatches)) {
-    const button = page
-      .locator("[data-work-tag]")
-      .filter({ hasText: tag })
-      .first();
+    const button = tagButton(page, tag);
     await button.click();
     for (const mode of ["recommended", "newest", "oldest"]) {
       await setWorkOrder(page, mode);
@@ -1677,97 +1891,29 @@ try {
     "recommended",
   );
   checks.push(
-    "All nine tags preserve their filter across all three modes; clear preserves order and reload restores recommendations",
+    "All tags preserve their filter across all three modes; clear preserves order and reload restores recommendations",
   );
 
-  const sortFixture = stableFixture.map((work, index) => ({
-    ...work,
-    id: expectedWorks[index],
-  }));
   const fixturePage = await context.newPage();
-  fixturePage.on("pageerror", (error) => errors.push(error.message));
-  await fixturePage.route(main, async (route) => {
-    const response = await route.fetch();
-    const html = await response.text();
-    const fragments = new Map(
-      Array.from(
-        html.matchAll(/<li[^>]* data-work-item[\s\S]*?<\/li>/g),
-        (match) => {
-          const id = match[0].match(/data-work-card="([^"]+)"/)[1];
-          const timestamp = sortFixture.find(
-            (work) => work.id === id,
-          ).publishedAt;
-          return [
-            id,
-            match[0]
-              .replace(
-                / data-work-index="\d+"/,
-                ` data-work-index="${sortFixture.findIndex((work) => work.id === id)}"`,
-              )
-              .replace(
-                / data-work-published-at="[^"]*"/,
-                timestamp === null
-                  ? ""
-                  : ` data-work-published-at="${timestamp}"`,
-              ),
-          ];
-        },
-      ),
-    );
-    assert.equal(fragments.size, works.length);
-    const ordered = sortRecommendedWorks(
-      sortFixture.map((work) => ({
-        ...work,
-        recommended: expectedRecommended.includes(work.id),
-      })),
-    ).map((work) => fragments.get(work.id));
-    let index = 0;
-    await route.fulfill({
-      response,
-      body: html.replace(
-        /<li[^>]* data-work-item[\s\S]*?<\/li>/g,
-        () => ordered[index++],
-      ),
-    });
-  });
-  await fixturePage.goto(main);
-  const fixtureNewest = [
-    "blue-archive-damage",
-    "kuto-nanidasu",
-    "kuto-ladder",
-    "kuto-glossary",
-    "boring-avatars-sharp",
-    "kuto-measure",
-    "image-rect-picker",
-  ];
-  const fixtureOldest = [
-    "boring-avatars-sharp",
-    "kuto-ladder",
-    "kuto-glossary",
-    "kuto-nanidasu",
-    "blue-archive-damage",
-    "kuto-measure",
-    "image-rect-picker",
-  ];
-  const fixtureRecommended = [
-    "blue-archive-damage",
-    "kuto-ladder",
-    "kuto-glossary",
-    "kuto-measure",
-    "kuto-nanidasu",
-    "boring-avatars-sharp",
-    "image-rect-picker",
-  ];
-  assert.deepEqual(await domWorkIds(fixturePage), fixtureRecommended);
+  await fixturePage.goto(`${contentSite}qa-work-order/`);
+  assert.deepEqual(await domWorkIds(fixturePage), fixtureOrders.recommended);
+  for (const mode of ["newest", "oldest", "recommended"]) {
+    await setWorkOrder(fixturePage, mode);
+    assert.deepEqual(await domWorkIds(fixturePage), fixtureOrders[mode]);
+  }
+  await tagButton(fixturePage, "記事").click();
   await setWorkOrder(fixturePage, "oldest");
-  assert.deepEqual(await domWorkIds(fixturePage), fixtureOldest);
-  await setWorkOrder(fixturePage, "newest");
-  assert.deepEqual(await domWorkIds(fixturePage), fixtureNewest);
-  await setWorkOrder(fixturePage, "recommended");
-  assert.deepEqual(await domWorkIds(fixturePage), fixtureRecommended);
+  assert.deepEqual(await visibleWorkIds(fixturePage), [
+    "older",
+    "between-equals",
+    "same-day-newer",
+    "unknown-first",
+  ]);
+  await fixturePage.locator("[data-clear-work-filter]").click();
+  assert.deepEqual(await visibleWorkIds(fixturePage), fixtureOrders.oldest);
   await fixturePage.close();
   checks.push(
-    "Client sorting compares full timestamps, preserves equal instants across time zones and keeps unknown dates last in stable order for both directions",
+    "Eight fixture cards render and sort by full timestamps, retain input order for equal instants across time zones and keep unknown dates last in both directions",
   );
 
   const socials = page.locator(".social-links a");
@@ -1795,23 +1941,25 @@ try {
     "Verified X/GitHub profile destinations and accessible icon links render through local SVG symbols and use",
   );
 
-  const navigationContext = await browser.newContext({
+  const navigationContext = await localContext({
     viewport: { width: 1440, height: 1000 },
   });
+  const destinations = new Set(
+    works.map(({ href }) => {
+      const url = new URL(href);
+      url.hash = "";
+      return url.href;
+    }),
+  );
   await navigationContext.route("**/*", (route) => {
     const request = route.request();
-    const url = new URL(request.url());
-    if (sites.some((site) => url.origin === site.origin))
-      return route.continue();
-    const work = works.find((item) => item.href === url.href);
-    if (work && request.isNavigationRequest())
+    if (request.isNavigationRequest() && destinations.has(request.url()))
       return route.fulfill({
         status: 200,
         contentType: "text/html",
-        body: `<h1 data-test-destination>${work.id}</h1>`,
+        body: "<h1 data-test-destination>Local test destination</h1>",
       });
-    externalRequests.push(url.href);
-    return route.abort();
+    return route.fallback();
   });
   const navigationPage = await navigationContext.newPage();
   for (const work of works) {
@@ -1826,19 +1974,17 @@ try {
       preview.x + preview.width / 2,
       preview.y + preview.height / 2,
     );
-    await navigationPage.waitForURL(work.href);
-    assert.equal(
-      await navigationPage.locator("[data-test-destination]").textContent(),
-      work.id,
-    );
+    const atDestination = (url) => url.href === new URL(work.href).href;
+    await navigationPage.waitForURL(atDestination);
+    assert(await navigationPage.locator("[data-test-destination]").isVisible());
     await navigationPage.goto(main);
     await navigationPage.locator(`[data-work="${work.id}"]`).focus();
     await navigationPage.keyboard.press("Enter");
-    await navigationPage.waitForURL(work.href);
+    await navigationPage.waitForURL(atDestination);
   }
   await navigationContext.close();
   checks.push(
-    "The entire card and keyboard Enter navigate to each unchanged work URL using mocked destinations; no public work is fetched",
+    "The entire card and keyboard Enter navigate to each configured work URL using mocked destinations; no public work is fetched",
   );
 
   for (const width of [390, 320]) {
@@ -1862,24 +2008,28 @@ try {
       path: path.join(qa, `review-works-oldest-mobile-${width}.png`),
       fullPage: true,
     });
-    await page.locator('[data-work-tag="記事"]').first().click();
-    assert.deepEqual(await visibleWorkIds(), [
-      "kuto-glossary",
-      "blue-archive-damage",
-    ]);
-    if (width === 390) {
-      await audit("Oldest article filter on mobile");
-      await page.screenshot({
-        path: path.join(qa, "review-works-oldest-articles-mobile.png"),
-        fullPage: true,
-      });
+    if (sampleTag) {
+      await tagButton(page, sampleTag).click();
+      assert.deepEqual(
+        await visibleWorkIds(),
+        matchedInOrder(sampleTag, "oldest"),
+      );
+      if (width === 390) {
+        await audit("Oldest tag filter on mobile");
+        await page.screenshot({
+          path: path.join(qa, "review-works-oldest-articles-mobile.png"),
+          fullPage: true,
+        });
+      }
+      await setWorkOrder(page, "newest");
+      assert.deepEqual(
+        await visibleWorkIds(),
+        matchedInOrder(sampleTag, "newest"),
+      );
+      await page.locator("[data-clear-work-filter]").click();
+    } else {
+      await setWorkOrder(page, "newest");
     }
-    await setWorkOrder(page, "newest");
-    assert.deepEqual(await visibleWorkIds(), [
-      "blue-archive-damage",
-      "kuto-glossary",
-    ]);
-    await page.locator("[data-clear-work-filter]").click();
     assert.deepEqual(await visibleWorkIds(), newestWorks);
     await setWorkOrder(page, "recommended");
     assert.deepEqual(await visibleWorkIds(), expectedWorks);
@@ -1893,7 +2043,8 @@ try {
     );
     await page.goto(`${main}articles/`);
     assert(new URL(page.url()).pathname.endsWith("/articles/"));
-    assert(await page.locator("[data-empty-articles]").isVisible());
+    await assertArticleList(page, productionArticlePaths);
+    await noOverflow(`Production article list at ${width}px`);
     await localLinksAndAssets();
     await page.goto(main);
     await loadPreviewImages();
@@ -1946,67 +2097,96 @@ try {
   });
   await page.emulateMedia({ colorScheme: "light", forcedColors: "active" });
   await noOverflow("Forced colors");
+  await page.goto(`${contentSite}qa-work-order/`);
+  const forcedColorTag = page.locator("[data-work-tag]").first();
+  const tagOutline = () =>
+    forcedColorTag
+      .locator(".tag")
+      .evaluate((tag) => getComputedStyle(tag).outlineStyle);
+  const unselectedOutline = await tagOutline();
+  await forcedColorTag.click();
+  await forcedColorTag.blur();
+  assert.notEqual(await tagOutline(), "none");
+  assert.notEqual(await tagOutline(), unselectedOutline);
+  await forcedColorTag.click();
+  assert.equal(await tagOutline(), unselectedOutline);
   checks.push(
     "Fixed light display on dark OS, reduced motion and forced colors checked",
   );
   await page.emulateMedia({ forcedColors: "none" });
 
-  for (const route of ["articles/"]) {
-    await page.goto(`${main}${route}`);
-    await localLinksAndAssets();
-    await audit(route);
-  }
-
-  await page.goto(`${contentSite}articles/`);
-  const articlePaths = await page
-    .locator("[data-article-list] a")
-    .evaluateAll((nodes) => nodes.map((node) => new URL(node.href).pathname));
-  assert.deepEqual(
-    articlePaths.filter((value) => value.includes("/qa-")),
-    [
-      `${base}articles/qa-newer/`,
-      `${base}articles/qa-older/`,
-      `${base}articles/qa-tools/`,
-      `${base}articles/qa-archive/`,
-    ],
-  );
-  assert(!(await page.content()).includes("DRAFT_SENTINEL"));
-  await page.goto(contentSite);
-  await loadPreviewImages();
-  const recentPaths = await page
-    .locator("[data-article-list] a")
-    .evaluateAll((nodes) => nodes.map((node) => new URL(node.href).pathname));
-  assert.deepEqual(recentPaths, []);
-  assert.equal(
-    await page.locator("[data-article-filter], [data-empty-articles]").count(),
-    0,
-  );
-  checks.push(
-    "The homepage has no articles even in the preview; the retained article list orders published posts and excludes drafts",
-  );
-
-  async function visibleArticlePaths() {
-    return page
+  async function visibleArticlePaths(target = page) {
+    return target
       .locator("[data-article-list] a:visible")
       .evaluateAll((nodes) => nodes.map((node) => new URL(node.href).pathname));
   }
+
+  async function assertArticleList(target, expectedPaths) {
+    assert.deepEqual(await visibleArticlePaths(target), expectedPaths);
+    assert.equal(
+      await target.locator("[data-empty-articles]").isVisible(),
+      expectedPaths.length === 0,
+    );
+  }
+
+  await page.goto(`${main}articles/`);
+  await assertArticleList(page, productionArticlePaths);
+  assert.equal(await page.locator(".preview-notice").count(), 0);
+  const productionTags = [
+    ...new Set(productionArticles.flatMap(({ tags }) => tags)),
+  ].sort((a, b) => a.localeCompare(b, "ja"));
+  assert.deepEqual(
+    await page
+      .locator("[data-article-tag]")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.dataset.articleTag),
+      ),
+    productionTags.length > 0 ? ["", ...productionTags] : [],
+  );
+  await localLinksAndAssets();
+  await audit("Production article list");
+
+  await page.goto(`${emptySite}articles/`);
+  await assertArticleList(page, []);
+  assert.equal(
+    await page
+      .locator(
+        "[data-article-list], [data-article-filter], [data-article-filter-script]",
+      )
+      .count(),
+    0,
+  );
+  await localLinksAndAssets();
+  await audit("Empty article list");
+
+  await page.goto(contentSite);
+  await loadPreviewImages();
+  assert.equal(
+    await page
+      .locator(
+        "[data-article-list], [data-article-filter], [data-empty-articles]",
+      )
+      .count(),
+    0,
+  );
+
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${contentSite}articles/`);
   await loadPreviewImages();
   assert(await page.locator(".preview-notice").isVisible());
+  await assertArticleList(page, sampleArticlePaths);
+  assert(!(await page.content()).includes("DRAFT_SENTINEL"));
   assert.equal(
     await page.locator("[data-article-tag]").count(),
     4,
     "Duplicate Markdown tags must become one option",
   );
   assert.equal(
-    (await visibleArticlePaths()).length,
-    4,
-    "The retained article list initially shows all published articles",
-  );
-  assert.equal(
     await page.locator("script[data-article-filter-script]").count(),
     1,
+  );
+  checks.push(
+    "Isolated article fixtures cover the empty state, publication order and draft exclusion",
   );
   await noOverflow("Preview desktop");
   await audit("Preview article list with tag controls");
@@ -2038,11 +2218,21 @@ try {
   ]);
   await page.locator('[data-article-tag=""]').focus();
   await page.keyboard.press("Enter");
-  assert.equal((await visibleArticlePaths()).length, 4);
+  await assertArticleList(page, sampleArticlePaths);
   assert.equal(new URL(page.url()).searchParams.has("tag"), false);
   checks.push(
     "Markdown tag deduplication, single selection, keyboard Space/Enter, older matches and reset passed on the retained article list",
   );
+  const unfilteredPaths = await visibleArticlePaths();
+  await notesTag.click();
+  await notesTag.press("Enter");
+  assert.deepEqual(await visibleArticlePaths(), unfilteredPaths);
+  assert.equal(await notesTag.getAttribute("aria-pressed"), "false");
+  assert.equal(
+    await page.locator('[data-article-tag=""]').getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(new URL(page.url()).searchParams.has("tag"), false);
   await page.goto(
     `${contentSite}articles/?tag=${encodeURIComponent("見つからないタグ")}`,
   );
@@ -2051,7 +2241,7 @@ try {
   assert.match(await page.locator("[data-filter-status]").textContent(), /0件/);
   await audit("Zero matching articles");
   await page.locator("[data-clear-filter]").click();
-  assert.equal((await visibleArticlePaths()).length, 4);
+  await assertArticleList(page, sampleArticlePaths);
   assert.equal(
     await page.locator('[data-article-tag=""]').getAttribute("aria-pressed"),
     "true",
@@ -2069,10 +2259,10 @@ try {
   await page.reload();
   assert.equal((await visibleArticlePaths()).length, 2);
   await page.locator('[data-article-tag=""]').click();
-  assert.equal((await visibleArticlePaths()).length, 4);
+  await assertArticleList(page, sampleArticlePaths);
   await audit("Article list tag controls");
   checks.push(
-    "Article list filters all articles and restores four on reset; selected URL survives reload",
+    "Article list filters all articles and restores the full list on reset; selected URL survives reload",
   );
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
@@ -2090,14 +2280,10 @@ try {
     }
   }
   checks.push("390px and 320px preview layout and 44px tag targets passed");
-  const productionPreviewResponse = await page.goto(
-    `${main}articles/qa-newer/`,
-  );
-  assert.equal(productionPreviewResponse.status(), 404);
-  assert.equal(await page.locator(".preview-notice").count(), 0);
-  checks.push("Preview posts and banner are absent from the production build");
 
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${contentSite}articles/qa-newer/`);
+  assert.equal(await page.evaluate(() => window.innerWidth), 1440);
   assert.equal(await page.locator(".prose h2").count(), 2);
   assert.equal(await page.locator(".prose pre").count(), 1);
   assert.equal(await page.locator(".prose table").count(), 1);
@@ -2116,7 +2302,9 @@ try {
   });
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => window.innerWidth), 390);
   await noOverflow("Article mobile");
+  await audit("Mobile Markdown article");
   await page.screenshot({
     path: path.join(qa, "article-fixture-mobile.png"),
     fullPage: true,
@@ -2130,12 +2318,7 @@ try {
     "Markdown headings, code, table, escaping and article navigation passed",
   );
 
-  for (const slug of [
-    "draft-example",
-    "qa-hidden",
-    "qa-default-draft",
-    "missing-article",
-  ]) {
+  for (const slug of ["qa-hidden", "qa-default-draft", "missing-article"]) {
     const response = await page.goto(`${contentSite}articles/${slug}/`);
     assert.equal(
       response.status(),
@@ -2210,7 +2393,7 @@ try {
 
   for (const systemTheme of ["dark", "light"]) {
     for (const savedTheme of [null, "dark"]) {
-      const lightContext = await browser.newContext({
+      const lightContext = await localContext({
         colorScheme: systemTheme,
         viewport: { width: 1440, height: 1000 },
         locale: "ja-JP",
@@ -2285,11 +2468,12 @@ try {
       checks.push(
         `${label}: reload, OS changes, article/code, navigation and mobile passed`,
       );
+      await assertLocalOnly(lightPage);
       await lightContext.close();
     }
   }
 
-  const touchContext = await browser.newContext({
+  const touchContext = await localContext({
     colorScheme: "dark",
     reducedMotion: "reduce",
     viewport: { width: 390, height: 844 },
@@ -2304,21 +2488,13 @@ try {
     "dark",
   );
   assert.deepEqual(await visibleWorkIds(touchPage), expectedWorks);
-  await touchPage.locator('[data-work-tag="画像"]').first().tap();
-  assert.deepEqual(await visibleWorkIds(touchPage), expectedTagMatches.画像);
-  await touchPage.locator("[data-clear-work-filter]").tap();
-  assert.deepEqual(await visibleWorkIds(touchPage), expectedWorks);
   for (const [tag, ids] of Object.entries(expectedTagMatches)) {
-    await touchPage
-      .locator("[data-work-tag]")
-      .filter({ hasText: tag })
-      .first()
-      .tap();
+    await tagButton(touchPage, tag).tap();
     assert.deepEqual(await visibleWorkIds(touchPage), ids);
     await touchPage.locator("[data-clear-work-filter]").tap();
     assert.deepEqual(await visibleWorkIds(touchPage), expectedWorks);
   }
-  checks.push("All nine work tags and clear work on a touch device");
+  checks.push("All work tags and clear work on a touch device");
   const touchSort = touchPage.locator("[data-work-sort]");
   assert((await touchSort.boundingBox()).height >= 44);
   for (const mode of ["newest", "oldest", "recommended"]) {
@@ -2328,18 +2504,20 @@ try {
   }
   await setWorkOrder(touchPage, "oldest", "tap");
   assert.deepEqual(await visibleWorkIds(touchPage), oldestWorks);
-  await touchPage.locator('[data-work-tag="記事"]').first().tap();
-  assert.deepEqual(await visibleWorkIds(touchPage), [
-    "kuto-glossary",
-    "blue-archive-damage",
-  ]);
-  await setWorkOrder(touchPage, "newest", "tap");
-  assert.deepEqual(await visibleWorkIds(touchPage), [
-    "blue-archive-damage",
-    "kuto-glossary",
-  ]);
-  await setWorkOrder(touchPage, "oldest", "tap");
-  await touchPage.locator("[data-clear-work-filter]").tap();
+  if (sampleTag) {
+    await tagButton(touchPage, sampleTag).tap();
+    assert.deepEqual(
+      await visibleWorkIds(touchPage),
+      matchedInOrder(sampleTag, "oldest"),
+    );
+    await setWorkOrder(touchPage, "newest", "tap");
+    assert.deepEqual(
+      await visibleWorkIds(touchPage),
+      matchedInOrder(sampleTag, "newest"),
+    );
+    await setWorkOrder(touchPage, "oldest", "tap");
+    await touchPage.locator("[data-clear-work-filter]").tap();
+  }
   assert.deepEqual(await visibleWorkIds(touchPage), oldestWorks);
   await setWorkOrder(touchPage, "recommended", "tap");
   assert.deepEqual(await visibleWorkIds(touchPage), expectedWorks);
@@ -2354,15 +2532,12 @@ try {
   await assertFixedLight(touchPage, "Touch article navigation stays light");
   await touchPage.goto(`${contentSite}articles/`);
   await touchPage.locator('[data-article-tag="制作ノート"]').tap();
-  assert.equal(
-    await touchPage.locator("[data-article-list] a:visible").count(),
-    2,
-  );
+  assert.deepEqual(await visibleArticlePaths(touchPage), [
+    `${base}articles/qa-newer/`,
+    `${base}articles/qa-archive/`,
+  ]);
   await touchPage.locator('[data-article-tag=""]').tap();
-  assert.equal(
-    await touchPage.locator("[data-article-list] a:visible").count(),
-    4,
-  );
+  await assertArticleList(touchPage, sampleArticlePaths);
   await assertFixedLight(touchPage, "Tag taps keep the light palette");
   await touchPage.goto(main);
   await touchPage.emulateMedia({ reducedMotion: "no-preference" });
@@ -2381,12 +2556,13 @@ try {
   await touchPage.locator(".brand").tap();
   await touchPage.waitForURL(contentSite);
   assert.equal(await touchPage.locator("a[data-work]").count(), works.length);
+  await assertLocalOnly(touchPage);
   await touchContext.close();
   checks.push(
     "Touch navigation stays light on dark OS with a saved dark choice",
   );
 
-  const noJs = await browser.newContext({
+  const noJs = await localContext({
     javaScriptEnabled: false,
     colorScheme: "dark",
     viewport: { width: 390, height: 844 },
@@ -2427,23 +2603,27 @@ try {
     works.reduce((sum, work) => sum + work.tags.length, 0),
   );
   assert(!(await noJsPage.locator("[data-work-filter-status]").isVisible()));
-  await noJsPage.goto(`${main}articles/`);
-  await noJsPage.locator("[data-empty-articles]").waitFor({ state: "visible" });
-  assert(await noJsPage.locator("[data-empty-articles]").isVisible());
-  await noJsPage.goto(`${contentSite}articles/`);
-  assert(!(await noJsPage.locator("[data-article-filters]").isVisible()));
-  assert.equal(
-    await noJsPage.locator("[data-article-list] a:visible").count(),
-    4,
-  );
+  for (const [site, expectedPaths] of [
+    [main, productionArticlePaths],
+    [emptySite, []],
+    [contentSite, sampleArticlePaths],
+  ]) {
+    await noJsPage.goto(`${site}articles/`);
+    await assertArticleList(noJsPage, expectedPaths);
+    assert(!(await noJsPage.locator("[data-article-filters]").isVisible()));
+  }
+  await noJsPage.locator("[data-article-list] a").first().click();
+  await noJsPage.waitForURL(new URL(sampleArticlePaths[0], contentSite).href);
+  assert(await noJsPage.locator(".article-header h1").isVisible());
+  await noJsPage.locator(".article-navigation a").click();
+  await noJsPage.waitForURL(`${contentSite}articles/`);
+  await assertArticleList(noJsPage, sampleArticlePaths);
   await noJsPage.goto(contentSite);
-  assert.equal(
-    await noJsPage.locator("[data-article-list] a:visible").count(),
-    0,
-  );
+  assert.equal(await noJsPage.locator("[data-article-list]").count(), 0);
   checks.push(
     "Without JavaScript, filter controls stay hidden and article links remain usable",
   );
+  await assertLocalOnly(noJsPage);
   await noJs.close();
   checks.push(
     "Light display on dark OS, touch navigation and content work with JavaScript disabled",
@@ -2452,12 +2632,23 @@ try {
   assert.deepEqual(externalRequests, []);
   await writeFile(
     path.join(qa, "results.json"),
-    `${JSON.stringify({ runtime, channel, checks, externalRequests, errors, fixture: path.relative(root, fixture) }, null, 2)}\n`,
+    `${JSON.stringify({ runtime, channel, checks, externalRequests, errors }, null, 2)}\n`,
   );
   console.log(
-    `${checks.length} browser/content checks passed (Bun ${runtime.version}, ${channel}). Screenshots: .cache/qa/`,
+    `${checks.length} browser/content checks passed (Bun ${runtime.version}, ${channel}). Screenshots: ${path.relative(root, qa)}`,
   );
 } finally {
-  await browser?.close();
-  await Promise.all(sites.map((site) => site.close()));
+  try {
+    await browser?.close();
+  } finally {
+    try {
+      await Promise.all(sites.map((site) => site.close()));
+      await Promise.all([
+        ...ownedFixtures.map(removePreviewFixture),
+        output?.release?.(),
+      ]);
+    } finally {
+      interrupt.release();
+    }
+  }
 }
