@@ -48,7 +48,9 @@ for (const root of document.querySelectorAll("[data-work-filter]")) {
   let selected = "";
   let trigger;
   let swingFrame = 0;
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const motionDisabled = window.matchMedia(
+    "print, (prefers-reduced-motion: reduce), (forced-colors: active)",
+  );
 
   function resetSwing() {
     cancelAnimationFrame(swingFrame);
@@ -60,14 +62,14 @@ for (const root of document.querySelectorAll("[data-work-filter]")) {
 
   function swingCards() {
     resetSwing();
-    if (reducedMotion.matches) return;
+    if (motionDisabled.matches) return;
     // Set the starting tilt before the next paint, while changes still coalesce.
     for (const { node, card } of items) {
       if (!node.hidden) card.classList.add("work-swing-start");
     }
     swingFrame = requestAnimationFrame(() => {
       swingFrame = 0;
-      if (reducedMotion.matches) return;
+      if (motionDisabled.matches) return;
       // Flush the removed animation once; rapid changes share one final frame.
       list.getBoundingClientRect();
       for (const { node, card } of items) {
@@ -76,8 +78,12 @@ for (const root of document.querySelectorAll("[data-work-filter]")) {
       }
     });
   }
-  reducedMotion.addEventListener("change", () => {
-    if (reducedMotion.matches) resetSwing();
+  motionDisabled.addEventListener("change", () => {
+    if (motionDisabled.matches) resetSwing();
+  });
+  list.addEventListener("animationend", (event) => {
+    if (event.animationName === "work-card-sway")
+      event.target.classList.remove("work-swing");
   });
 
   function select(tag) {

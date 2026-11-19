@@ -40,7 +40,13 @@
       }
     }
     for (const button of buttons) {
-      button.addEventListener("click", () => select(button.dataset.articleTag));
+      button.addEventListener("click", () =>
+        select(
+          button.getAttribute("aria-pressed") === "true"
+            ? ""
+            : button.dataset.articleTag,
+        ),
+      );
     }
     root.querySelector("[data-clear-filter]")?.addEventListener("click", () => {
       select("");

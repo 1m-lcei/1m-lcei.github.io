@@ -415,8 +415,10 @@
     rotate: -0.35deg;
   }
   :where(.work-grid > li:nth-child(even)) .work-card {
-    --work-swing-direction: -1;
     rotate: 0.3deg;
+  }
+  :where(.work-grid > li:nth-child(even of :not([hidden]))) .work-card {
+    --work-swing-direction: -1;
   }
   .tone-blue {
     --pin: #688c9d;
@@ -1067,7 +1069,8 @@
       animation: none;
       transform: none;
     }
-    .index-tab[aria-pressed="true"] {
+    .index-tab[aria-pressed="true"],
+    .work-tag[aria-pressed="true"] .tag {
       outline: 2px solid Highlight;
     }
     .pin,
