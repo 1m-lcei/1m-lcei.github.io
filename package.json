@@ -17,7 +17,8 @@
     "verify": "bun run typecheck && bun run lint && bun run build && bun run test"
   },
   "dependencies": {
-    "astro": "7.4.13"
+    "astro": "7.4.13",
+    "github-slugger": "2.0.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",

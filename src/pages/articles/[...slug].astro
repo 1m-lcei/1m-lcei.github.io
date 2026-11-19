@@ -1,9 +1,10 @@
 ---
 import { type CollectionEntry, render } from "astro:content";
+import ArticleDate from "../../components/ArticleDate.astro";
 import ArticleTags from "../../components/ArticleTags.astro";
 import SiteLayout from "../../layouts/SiteLayout.astro";
 import { getPublishedPosts } from "../../lib/posts";
-import { formatDate, localHref } from "../../lib/site";
+import { localHref } from "../../lib/site";
 
 export async function getStaticPaths() {
   return (await getPublishedPosts()).map((post) => ({
@@ -24,7 +25,7 @@ const { Content } = await render(post);
     <span class="pin" aria-hidden="true"></span>
     <header class="article-header">
       <p class="eyebrow">FROM THE NOTEBOOK</p>
-      <time class="article-date" datetime={post.data.date.toISOString().slice(0, 10)}>{formatDate(post.data.date)}</time>
+      <ArticleDate date={post.data.date} />
       <h1>{post.data.title}</h1>
       <p class="article-introduction">{post.data.description}</p>
       <ArticleTags tags={post.data.tags} />
