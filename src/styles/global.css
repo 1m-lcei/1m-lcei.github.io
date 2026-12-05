@@ -477,7 +477,7 @@
     cursor: pointer;
     rotate: -0.4deg;
   }
-  .work-tag:first-child .tag {
+  .work-tag.work-category .tag {
     background: #f1e2c3;
     border-inline-start-color: #b39654;
   }

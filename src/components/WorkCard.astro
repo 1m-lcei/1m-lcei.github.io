@@ -1,5 +1,5 @@
 ---
-import type { Work } from "../data/works";
+import { type Work, workCategories } from "../data/works";
 import { localHref } from "../lib/site";
 import Arrow from "./Arrow.astro";
 
@@ -20,12 +20,14 @@ const publicationDateParts = work.tags.includes("記事") && work.publishedAt !=
 const publicationDate = publicationDateParts
   ? `${publicationDateParts.year}年${publicationDateParts.month}月${publicationDateParts.day}日`
   : null;
+const { crop, nativeSize } = preview;
+const fitWidth = `${Math.min(100, (crop.width / crop.height / 2) * 100)}%`;
 const previewStyle = [
-  `--preview-fit-width: ${Math.min(100, (preview.crop.width / preview.crop.height / 2) * 100)}%`,
-  `--preview-ratio: ${preview.crop.width} / ${preview.crop.height}`,
-  `--preview-width: ${(preview.width / preview.crop.width) * 100}%`,
-  `--preview-left: ${(-preview.crop.x / preview.crop.width) * 100}%`,
-  `--preview-top: ${(-preview.crop.y / preview.crop.height) * 100}%`,
+  `--preview-fit-width: ${nativeSize ? `min(${fitWidth}, ${crop.width}px)` : fitWidth}`,
+  `--preview-ratio: ${crop.width} / ${crop.height}`,
+  `--preview-width: ${nativeSize ? `${preview.width}px` : `${(preview.width / crop.width) * 100}%`}`,
+  `--preview-left: ${nativeSize ? `${-crop.x}px` : `${(-crop.x / crop.width) * 100}%`}`,
+  `--preview-top: ${nativeSize ? `${-crop.y}px` : `${(-crop.y / crop.height) * 100}%`}`,
 ].join(";");
 ---
 <li class:list={["work-item", `tone-${work.tone}`]} data-work-item data-work-index={order} data-work-recommended={work.recommended ? "true" : undefined} data-work-tags={JSON.stringify(work.tags)} data-work-published-at={work.publishedAt}>
@@ -47,7 +49,7 @@ const previewStyle = [
       </div>
     </div>
     <div class="work-tags" role="group" aria-label={`${work.name} の分類タグ`}>
-      {work.tags.map((tag) => <button type="button" class="work-tag" data-work-tag={tag}
+      {work.tags.map((tag) => <button type="button" class:list={["work-tag", { "work-category": workCategories.some((category) => category === tag) }]} data-work-tag={tag}
         aria-pressed="false" aria-controls="work-list" disabled><span class="tag">{tag}</span></button>)}
     </div>
     <figure class="work-preview" data-work-preview-frame={work.id}>

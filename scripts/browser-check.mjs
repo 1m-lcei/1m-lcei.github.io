@@ -8,6 +8,7 @@ import { chromium, firefox } from "playwright";
 import {
   sortRecommendedWorks,
   sortWorksByPublishedAt,
+  workCategories,
   works,
 } from "../src/data/works.ts";
 import { brandName, siteDescription, siteName } from "../src/lib/site.ts";
@@ -845,6 +846,19 @@ try {
       await card.locator("[data-work-tag]").allTextContents(),
       work.tags,
     );
+    assert.deepEqual(
+      await card
+        .locator("[data-work-tag] .tag")
+        .evaluateAll((badges) =>
+          badges.map((badge) => getComputedStyle(badge).backgroundColor),
+        ),
+      work.tags.map((tag) =>
+        workCategories.includes(tag)
+          ? "rgb(241, 226, 195)"
+          : "rgb(233, 240, 232)",
+      ),
+      `Category colors for ${work.id}`,
+    );
     const date = card.locator(".work-publication time");
     const showsDate = work.tags.includes("記事") && work.publishedAt !== null;
     assert.equal(await date.count(), showsDate ? 1 : 0);
@@ -1114,14 +1128,14 @@ try {
     );
     for (const metric of metrics) {
       const preview = works.find((work) => work.id === metric.id).preview;
+      const { crop, nativeSize } = preview;
+      const ratio = crop.width / crop.height;
+      const scale = metric.imageWidth / preview.width;
       assert(Math.abs(metric.frameWidth / metric.frameHeight - 2) < 0.001);
       assert(metric.viewportWidth <= metric.frameWidth + 0.1);
       assert(metric.viewportHeight <= metric.frameHeight + 0.1);
       assert(
-        Math.abs(
-          metric.viewportWidth / metric.viewportHeight -
-            preview.crop.width / preview.crop.height,
-        ) < 0.01,
+        Math.abs(metric.viewportWidth / metric.viewportHeight - ratio) < 0.01,
       );
       assert(
         Math.abs(
@@ -1129,27 +1143,20 @@ try {
             preview.width / preview.height,
         ) < 0.01,
       );
+      if (nativeSize) {
+        assert(
+          Math.abs(metric.imageWidth - preview.width) < 0.1,
+          `${metric.id} must retain its original pixel size at ${label}`,
+        );
+      }
+      const visibleWidth = nativeSize
+        ? Math.min(crop.width, metric.frameWidth, metric.frameHeight * ratio)
+        : crop.width;
+      assert(Math.abs(-metric.left / scale - crop.x) < 1);
+      assert(Math.abs(-metric.top / scale - crop.y) < 1);
+      assert(Math.abs(metric.viewportWidth / scale - visibleWidth) < 1);
       assert(
-        Math.abs(
-          (-metric.left / metric.imageWidth) * preview.width - preview.crop.x,
-        ) < 1,
-      );
-      assert(
-        Math.abs(
-          (-metric.top / metric.imageHeight) * preview.height - preview.crop.y,
-        ) < 1,
-      );
-      assert(
-        Math.abs(
-          (metric.viewportWidth / metric.imageWidth) * preview.width -
-            preview.crop.width,
-        ) < 1,
-      );
-      assert(
-        Math.abs(
-          (metric.viewportHeight / metric.imageHeight) * preview.height -
-            preview.crop.height,
-        ) < 1,
+        Math.abs(metric.viewportHeight / scale - visibleWidth / ratio) < 1,
       );
     }
     frameMetrics.push({ label, metrics });
@@ -1160,7 +1167,7 @@ try {
   }
   await verifyImageFrames("desktop");
   checks.push(
-    "All image frames have equal heights, preserve proportional source crops, and retain the complete book title panel",
+    "All image frames have equal heights, preserve the configured crops and scaling, and retain the complete book title panel",
   );
   const imageMetrics = [];
   for (const work of works) {

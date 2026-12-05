@@ -1,11 +1,17 @@
+export const workCategories = [
+  "ツール",
+  "ゲーム",
+  "ライブラリ",
+  "記事",
+  "診断",
+] as const;
+
 export type WorkTag =
-  | "ツール"
-  | "診断"
+  | (typeof workCategories)[number]
+  | "CLI"
   | "画像"
-  | "ライブラリ"
   | "C♯"
   | "戦術対抗戦"
-  | "記事"
   | "ブルーアーカイブ"
   | "ダメージ計算";
 
@@ -15,6 +21,7 @@ export interface PublicationSource {
   basis:
     | "pages-success"
     | "pages-deploy-completed"
+    | "github-first-public-push"
     | "zenn-published"
     | "gist-created-user-approved";
 }
@@ -36,6 +43,7 @@ export interface Work {
     width: number;
     height: number;
     alt: string;
+    nativeSize?: boolean;
     crop: { x: number; y: number; width: number; height: number };
   };
   tone: "blue" | "green" | "rose" | "amber";
@@ -215,6 +223,57 @@ export const works: Work[] = [
       crop: { x: 0, y: 0, width: 800, height: 418 },
     },
     tone: "green",
+  },
+  {
+    id: "schale-im-runner",
+    publishedAt: "2026-11-29T10:16:07Z",
+    publicationSource: {
+      url: "https://api.github.com/repos/1m-lcei/SchaleImRunner/activity?activity_type=branch_creation&ref=refs%2Fheads%2Fmain",
+      precision: "second",
+      basis: "github-first-public-push",
+    },
+    name: "SchaleImRunner",
+    description:
+      "備品在庫管理総決算（宝探しミニゲーム）の戦略を比較する .NET CLI プロジェクトです。",
+    note: "（「確定オープン」には対応していません。）",
+    tags: ["ツール", "CLI", "ブルーアーカイブ", "C♯"],
+    href: "https://github.com/1m-lcei/SchaleImRunner",
+    icon: "tools/schale-im-runner.svg",
+    preview: {
+      png: "tools/screenshots/schale-im-runner.png",
+      avif: "tools/screenshots/schale-im-runner.avif",
+      width: 1002,
+      height: 457,
+      alt: "PS09の戦略ごとに、全備品の回収に必要な平均開封回数を比較した検証結果表の一部",
+      nativeSize: true,
+      crop: { x: 16, y: 117, width: 390, height: 197 },
+    },
+    tone: "amber",
+  },
+  {
+    id: "perokessan",
+    publishedAt: "2026-11-29T13:25:47Z",
+    publicationSource: {
+      url: "https://api.github.com/repos/1m-lcei/ba-schale-im-bmf-pve/deployments/8145714126/statuses",
+      precision: "second",
+      basis: "pages-success",
+    },
+    name: "ペロ決算 次の一手＆CPU対戦",
+    description:
+      "備品在庫管理総決算（宝探しミニゲーム）の、次の一手ツール 及び CPU対戦ゲームです。（2026年11月末現在に主要周回に出現している、面積2を含むパターンのみ選べます）",
+    note: "（「確定オープン」には対応していません。）",
+    tags: ["ツール", "ゲーム", "ブルーアーカイブ"],
+    href: "https://1m-lcei.github.io/ba-schale-im-bmf-pve/",
+    icon: "tools/perokessan.svg",
+    preview: {
+      png: "tools/screenshots/perokessan.png",
+      avif: "tools/screenshots/perokessan.avif",
+      width: 860,
+      height: 800,
+      alt: "対戦相手のペロ帝と、備品が見つかった盤面が並ぶ対戦中の画面",
+      crop: { x: 195, y: 168, width: 654, height: 327 },
+    },
+    tone: "blue",
   },
 ];
 
