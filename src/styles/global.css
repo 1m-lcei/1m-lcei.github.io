@@ -123,8 +123,8 @@
   .board-section {
     scroll-margin-block-start: 1.5rem;
   }
-  .toolbox-section {
-    padding-block-start: 2.25rem;
+  [data-work-filter] {
+    container-type: inline-size;
   }
   .work-grid {
     display: grid;
@@ -199,20 +199,20 @@
       font-size: 1rem;
       letter-spacing: 0.04em;
       gap: 0.5rem;
-      padding-inline: 1.45rem;
+      padding-inline: min(1.45rem, 6vw);
     }
     .heading-note {
       padding-inline: 1.3rem;
     }
-    .toolbox-section {
-      padding-block-start: 1.75rem;
+    .site-footer {
+      flex-wrap: wrap;
     }
+  }
+  /* Keep room for two cards when the reader enlarges text independently. */
+  @container (width < 34.75rem) {
     .work-grid {
       grid-template-columns: 1fr;
       gap: 1.6rem;
-    }
-    .site-footer {
-      flex-wrap: wrap;
     }
   }
 }
@@ -384,6 +384,15 @@
     transition: filter 160ms ease;
     transform-origin: 50% var(--work-pivot-y);
   }
+  :where(.work-grid > li:nth-child(odd)) .work-card {
+    rotate: -0.35deg;
+  }
+  :where(.work-grid > li:nth-child(even)) .work-card {
+    rotate: 0.3deg;
+  }
+  :where(.work-grid > li:nth-child(even of :not([hidden]))) .work-card {
+    --work-swing-direction: -1;
+  }
   .work-card.work-swing-start {
     transform: rotate(calc(var(--work-swing-direction, 1) * 0.85deg));
   }
@@ -406,19 +415,6 @@
     100% {
       transform: rotate(0deg);
     }
-  }
-  .work-card:hover,
-  .article-card:hover {
-    filter: drop-shadow(0 3px 3px #543b253b);
-  }
-  :where(.work-grid > li:nth-child(odd)) .work-card {
-    rotate: -0.35deg;
-  }
-  :where(.work-grid > li:nth-child(even)) .work-card {
-    rotate: 0.3deg;
-  }
-  :where(.work-grid > li:nth-child(even of :not([hidden]))) .work-card {
-    --work-swing-direction: -1;
   }
   .tone-blue {
     --pin: #688c9d;
@@ -468,6 +464,7 @@
     box-sizing: border-box;
     min-block-size: 2.75rem;
     min-inline-size: 2.75rem;
+    scroll-margin-block: 0.75rem;
     padding: 0;
     border: 0;
     background: transparent;
@@ -853,6 +850,10 @@
     gap: 2rem;
     padding: 1.75rem 2rem;
   }
+  .work-card:hover,
+  .article-card:hover {
+    filter: drop-shadow(0 3px 3px #543b253b);
+  }
   .article-card .article-date {
     flex-shrink: 0;
   }
@@ -954,6 +955,33 @@
     }
     .article-card .arrow {
       margin-inline-start: auto;
+    }
+  }
+  @container (width < 17rem) {
+    .work-card {
+      padding-inline: 6%;
+    }
+    .work-heading {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.3rem;
+    }
+    .work-icon {
+      padding: 0;
+    }
+    .work-title {
+      inline-size: 100%;
+    }
+    .work-tag {
+      max-inline-size: 100%;
+      overflow-wrap: anywhere;
+    }
+    .card-bottom {
+      flex-wrap: wrap;
+      gap: 0.3rem;
+    }
+    .work-publication {
+      white-space: normal;
     }
   }
 }

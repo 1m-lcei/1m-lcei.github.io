@@ -12,6 +12,7 @@ import {
   works,
 } from "../src/data/works.ts";
 import { brandName, siteDescription, siteName } from "../src/lib/site.ts";
+import { checkLargeText, checkTagFocus } from "./check-work-layout.mjs";
 import {
   createFixtureDirectory,
   createPreviewFixture,
@@ -2083,18 +2084,11 @@ try {
   );
   checks.push("320px and 390px layout and navigation passed");
 
-  await page.setViewportSize({ width: 1280, height: 1000 });
-  await page.evaluate(() => {
-    document.documentElement.style.fontSize = "200%";
-  });
-  await noOverflow("200% text");
-  for (const card of await page.locator("a[data-work]").all())
-    assert(await card.isVisible());
-  checks.push("200% text resizing passed");
-  await page.screenshot({
-    path: path.join(qa, "home-text-200.png"),
-    fullPage: true,
-  });
+  await checkTagFocus(page, recommended);
+  checks.push("Keyboard tag reset keeps focus in view on mobile and desktop");
+  await page.goto(main);
+  await checkLargeText(page, qa);
+  checks.push("200% text resizing passed at five widths from 320px to 1280px");
   await page.goto(main);
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await audit("Light homepage on dark OS");

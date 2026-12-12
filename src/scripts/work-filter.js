@@ -128,9 +128,14 @@ for (const root of document.querySelectorAll("[data-work-filter]")) {
 
   for (const button of buttons) {
     button.disabled = false;
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
       trigger = button;
-      select(selected === button.dataset.workTag ? "" : button.dataset.workTag);
+      const tag = button.dataset.workTag;
+      select(selected === tag ? "" : tag);
+      // Restoring earlier cards can move the focused tag far below the viewport.
+      if (event.detail === 0 && document.activeElement === button) {
+        button.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
     });
   }
   clear.addEventListener("click", () => {
