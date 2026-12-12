@@ -1,4 +1,16 @@
 for (const root of document.querySelectorAll("[data-work-filter]")) {
+  // Delay offscreen crops only until decoded images can stay visible in full-page captures.
+  for (const frame of root.querySelectorAll(".work-preview")) {
+    const image = frame.querySelector("img");
+    if (image.complete) continue;
+    frame.classList.add("pending-preview");
+    image.addEventListener(
+      "load",
+      () => frame.classList.remove("pending-preview"),
+      { once: true },
+    );
+  }
+
   const items = Array.from(
     root.querySelectorAll("[data-work-item]"),
     (node) => ({

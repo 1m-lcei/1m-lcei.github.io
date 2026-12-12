@@ -666,6 +666,11 @@
     background: var(--paper);
     box-shadow: 0 2px 2px #543b251c;
   }
+  @media screen {
+    .pending-preview {
+      content-visibility: auto;
+    }
+  }
   .work-preview-crop {
     inline-size: var(--preview-fit-width);
     display: block;

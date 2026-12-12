@@ -101,6 +101,8 @@ async function setWorkOrder(target, mode, activation = "click") {
 }
 
 const checks = [];
+const initialLoads = [];
+const manualReview = [];
 for (const work of works) {
   assert(Object.hasOwn(work, "publishedAt"));
   assert(["http:", "https:"].includes(new URL(work.href).protocol));
@@ -623,6 +625,14 @@ try {
     const result = await new AxeBuilder({ page: target })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();
+    for (const { id, nodes } of result.incomplete) {
+      manualReview.push({
+        label,
+        rule: id,
+        count: nodes.length,
+        example: nodes[0]?.target,
+      });
+    }
     assert.deepEqual(
       result.violations.map(({ id, nodes }) => ({
         id,
@@ -632,6 +642,28 @@ try {
       `${label}: accessibility violations`,
     );
     checks.push(`${label}: axe passed`);
+  }
+
+  async function recordInitialLoad() {
+    // Record browser-specific lazy loading without making network timing a gate.
+    await page.waitForLoadState("networkidle");
+    initialLoads.push(
+      await page.evaluate(() => {
+        const resources = performance.getEntriesByType("resource");
+        const documentBytes =
+          performance.getEntriesByType("navigation")[0]?.encodedBodySize ?? 0;
+        return {
+          width: innerWidth,
+          height: innerHeight,
+          bodyBytes: resources.reduce(
+            (sum, entry) => sum + entry.encodedBodySize,
+            documentBytes,
+          ),
+          previews: resources.filter((entry) => entry.name.endsWith(".avif"))
+            .length,
+        };
+      }),
+    );
   }
 
   async function loadPreviewImages(target = page) {
@@ -717,6 +749,7 @@ try {
   }
 
   await page.goto(main);
+  await recordInitialLoad();
   assert.equal(await page.locator(".preview-notice").count(), 0);
   assert.equal(await page.locator("[data-article-filter]").count(), 0);
   const textureUrls = await page.evaluate(() => {
@@ -2002,6 +2035,7 @@ try {
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(main);
+    if (width === 390) await recordInitialLoad();
     await noOverflow(`Mobile ${width}`);
     await verifyImageFrames(`mobile ${width}`);
     await verifyRecommendations(`mobile ${width}`);
@@ -2091,10 +2125,12 @@ try {
   await checkTagFocus(page, recommended);
   checks.push("Keyboard tag reset keeps focus in view on mobile and desktop");
   await page.goto(main);
+  await loadPreviewImages();
   await checkLargeText(page, qa);
   checks.push("200% text resizing passed at five widths from 320px to 1280px");
   await page.goto(main);
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await loadPreviewImages();
   await audit("Light homepage on dark OS");
   await page.screenshot({
     path: path.join(qa, "home-light-dark-os.png"),
@@ -2465,6 +2501,7 @@ try {
       }));
       assert(width.scroll <= width.client + 1);
       if (systemTheme === "dark" && savedTheme === "dark") {
+        await loadPreviewImages(lightPage);
         await lightPage.screenshot({
           path: path.join(qa, "home-light-saved-dark-mobile.png"),
           fullPage: true,
@@ -2637,7 +2674,7 @@ try {
   assert.deepEqual(externalRequests, []);
   await writeFile(
     path.join(qa, "results.json"),
-    `${JSON.stringify({ runtime, channel, checks, externalRequests, errors }, null, 2)}\n`,
+    `${JSON.stringify({ runtime, channel, checks, initialLoads, manualReview, externalRequests, errors }, null, 2)}\n`,
   );
   console.log(
     `${checks.length} browser/content checks passed (Bun ${runtime.version}, ${channel}). Screenshots: ${path.relative(root, qa)}`,
