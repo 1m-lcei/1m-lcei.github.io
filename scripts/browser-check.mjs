@@ -11,7 +11,9 @@ import {
   workCategories,
   works,
 } from "../src/data/works.ts";
-import { brandName, siteDescription, siteName } from "../src/lib/site.ts";
+import { brandName, siteName } from "../src/lib/site.ts";
+import { checkSiteMetadata } from "./check-metadata.mjs";
+import { activeSways, observeCardSway } from "./check-motion.mjs";
 import {
   checkLargeText,
   checkSocialIcons,
@@ -362,266 +364,15 @@ try {
   const contentSite = `${sites[1].origin}${base}`;
   const emptySite = `${sites[2].origin}${base}`;
 
-  const metadataContext = await localContext({ javaScriptEnabled: false });
-  const metadataPage = await metadataContext.newPage();
-  await metadataPage.route("**/*", (route) => route.abort());
-  async function checkMetadata(file, expected) {
-    await metadataPage.setContent(await readFile(file, "utf8"), {
-      waitUntil: "domcontentloaded",
-    });
-    const state = await metadataPage.evaluate(() => {
-      const metas = Array.from(document.querySelectorAll("head meta"));
-      const keys = metas.map(
-        (node) =>
-          node.getAttribute("name") ||
-          node.getAttribute("property") ||
-          "charset",
-      );
-      return {
-        lang: document.documentElement.lang,
-        title: document.querySelector("head title")?.textContent || "",
-        titles: document.querySelectorAll("head title").length,
-        keys,
-        meta: Object.fromEntries(
-          metas.map((node, index) => [
-            keys[index],
-            node.getAttribute("content") || node.getAttribute("charset"),
-          ]),
-        ),
-        canonical: Array.from(
-          document.querySelectorAll('link[rel="canonical"]'),
-          (node) => node.getAttribute("href"),
-        ),
-        images: document.querySelectorAll(
-          'meta[property^="og:image"], meta[name^="twitter:image"]',
-        ).length,
-      };
-    });
-    assert.equal(state.lang, "ja");
-    assert.equal(state.meta.charset.toLowerCase(), "utf-8");
-    assert.equal(state.meta.viewport, "width=device-width, initial-scale=1");
-    assert.equal(state.titles, 1);
-    assert.equal(
-      new Set(state.keys).size,
-      state.keys.length,
-      "Metadata keys must not be duplicated",
-    );
-    assert(state.title.trim());
-    assert(state.meta.description?.trim());
-    if (expected.title !== undefined) assert.equal(state.title, expected.title);
-    if (expected.description !== undefined)
-      assert.equal(state.meta.description, expected.description);
-    assert.equal(state.meta["og:title"], state.title);
-    assert.equal(state.meta["og:description"], state.meta.description);
-    assert.equal(state.meta["og:type"], expected.type || "website");
-    assert.equal(state.meta["og:site_name"], siteName);
-    assert.equal(state.meta["og:locale"], "ja_JP");
-    assert.equal(
-      state.meta["twitter:card"],
-      expected.url ? "summary_large_image" : "summary",
-    );
-    assert.equal(state.meta["twitter:site"], brandName);
-    assert.equal(state.meta["twitter:title"], state.title);
-    assert.equal(state.meta["twitter:description"], state.meta.description);
-    assert.equal(state.images, expected.url ? 7 : 0);
-    if (expected.url) {
-      const image = "https://1m-lcei.github.io/og/works-board.png";
-      assert.equal(state.meta["og:image"], image);
-      assert.equal(state.meta["og:image:type"], "image/png");
-      assert.equal(state.meta["og:image:width"], "1200");
-      assert.equal(state.meta["og:image:height"], "630");
-      assert.equal(state.meta["twitter:image"], image);
-      assert.equal(state.meta["twitter:image:alt"], state.meta["og:image:alt"]);
-      assert(state.meta["og:image:alt"]?.trim());
-    }
-    assert.deepEqual(state.canonical, expected.url ? [expected.url] : []);
-    assert.equal(state.meta["og:url"], expected.url);
-    assert.equal(state.meta.robots, expected.noindex ? "noindex" : undefined);
-    const publishedTime = state.meta["article:published_time"];
-    if (expected.publishedDate !== undefined) {
-      assert(publishedTime, "Article publication timestamp is required");
-      const date = new Date(publishedTime);
-      assert.equal(date.toISOString(), publishedTime);
-      assert.equal(
-        new Intl.DateTimeFormat("en-CA", {
-          dateStyle: "short",
-          timeZone: "Asia/Tokyo",
-        }).format(date),
-        expected.publishedDate,
-      );
-    } else {
-      assert.equal(publishedTime, expected.publishedTime);
-    }
-    return state;
-  }
-  const homepageMeta = {
-    title: siteName,
-    description: siteDescription,
-    url: "https://1m-lcei.github.io/",
-  };
-  await checkMetadata(path.join(root, "dist", "index.html"), homepageMeta);
-  const articleListPath = `${base}articles/`;
-  const articleDirectory = path.join(root, "dist", "articles");
-  const articleListMeta = await checkMetadata(
-    path.join(articleDirectory, "index.html"),
-    { url: new URL(articleListPath, homepageMeta.url).href },
-  );
-  assert.notEqual(articleListMeta.title, homepageMeta.title);
-  checks.push(
-    "Built homepage and article-list metadata is unique, uses the Pages canonical and absolute social image metadata",
-  );
-  const productionArticles = await metadataPage
-    .locator("[data-article-tags]")
-    .evaluateAll((cards) =>
-      cards.map((card) => ({
-        href: card.querySelector(".article-link").getAttribute("href"),
-        title: card.querySelector(".article-link").textContent,
-        description: card.querySelector(".article-summary > p").textContent,
-        date: card.querySelector("time").getAttribute("datetime"),
-        tags: JSON.parse(card.dataset.articleTags),
-        displayedTags: Array.from(
-          card.querySelectorAll(".article-tags li"),
-          (tag) => tag.textContent,
-        ),
-      })),
-    );
-  const productionArticlePaths = productionArticles.map(({ href }) => href);
-  const productionDetails = new Map();
-  for await (const file of new Bun.Glob("**/index.html").scan({
-    cwd: articleDirectory,
-    onlyFiles: true,
-  })) {
-    const segments = file.split(/[\\/]/).slice(0, -1);
-    if (segments.length === 0) continue;
-    const slug = encodeURI(segments.join("/"));
-    productionDetails.set(`${articleListPath}${slug}/`, {
-      id: segments.join("/"),
-      file: path.join(articleDirectory, file),
-    });
-  }
-  assert.deepEqual(
-    [...productionArticlePaths].sort(),
-    [...productionDetails.keys()].sort(),
-    "Production article list and generated detail routes must match",
-  );
-  const productionArticleOrder = [];
-  for (const {
-    href,
-    title,
-    description,
-    date,
-    tags,
-    displayedTags,
-  } of productionArticles) {
-    const detail = productionDetails.get(href);
-    const metadata = await checkMetadata(detail.file, {
-      title: `${title} | ${siteName}`,
-      description,
-      url: new URL(href, homepageMeta.url).href,
-      type: "article",
-      publishedDate: date,
-    });
-    assert.deepEqual(displayedTags, tags);
-    const header = await metadataPage
-      .locator(".article-page > .article-header")
-      .evaluate((node) => ({
-        title: node.querySelector("h1").textContent,
-        description: node.querySelector(".article-introduction").textContent,
-        date: node.querySelector("time").getAttribute("datetime"),
-        tags: Array.from(
-          node.querySelectorAll(".article-tags li"),
-          (tag) => tag.textContent,
-        ),
-      }));
-    assert.deepEqual(header, { title, description, date, tags }, href);
-    assert.equal(
-      await metadataPage.locator(".article-page > .prose").count(),
-      1,
-    );
-    assert.equal(await metadataPage.locator(".preview-notice").count(), 0);
-    assert.deepEqual(
-      await metadataPage
-        .locator("main > .article-navigation a, .article-page > .article-end a")
-        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
-      [articleListPath, articleListPath],
-    );
-    productionArticleOrder.push({
-      href,
-      id: detail.id,
-      publishedAt: Date.parse(metadata.meta["article:published_time"]),
-    });
-  }
-  assert.deepEqual(
-    productionArticlePaths,
-    productionArticleOrder
-      .sort((a, b) => b.publishedAt - a.publishedAt || a.id.localeCompare(b.id))
-      .map(({ href }) => href),
-  );
-  const sampleArticlePaths = [
-    "qa-newer",
-    "qa-older",
-    "qa-tools",
-    "qa-archive",
-  ].map((id) => `${articleListPath}${id}/`);
-  checks.push(
-    "Production article list matches the generated routes, content metadata and publication order",
-  );
-  const notFoundMeta = await checkMetadata(
-    path.join(root, "dist", "404.html"),
-    {
-      noindex: true,
-    },
-  );
-  assert.notEqual(notFoundMeta.title, homepageMeta.title);
-  assert.notEqual(notFoundMeta.title, articleListMeta.title);
-  await checkMetadata(path.join(fixture, "dist", "index.html"), {
-    ...homepageMeta,
-    url: undefined,
-    noindex: true,
-  });
-  checks.push("404 and preview HTML is noindex and omits canonical and og:url");
-  for (const [id, date] of [
-    ["qa-newer", "2026-10-03"],
-    ["qa-older", "2026-10-01"],
-  ]) {
-    const file = path.join(
+  const { productionArticles, productionArticlePaths, sampleArticlePaths } =
+    await checkSiteMetadata({
+      localContext,
+      root,
+      base,
+      fixture,
       metadataFixture,
-      "dist",
-      "articles",
-      id,
-      "index.html",
-    );
-    await metadataPage.setContent(await readFile(file, "utf8"), {
-      waitUntil: "domcontentloaded",
+      checks,
     });
-    const title =
-      (await metadataPage.locator(".article-header h1").textContent()) +
-      ` | ${siteName}`;
-    const description = await metadataPage
-      .locator(".article-introduction")
-      .textContent();
-    const articleMeta = {
-      title,
-      description,
-      type: "article",
-      publishedTime: `${date}T00:00:00.000Z`,
-    };
-    await checkMetadata(file, {
-      ...articleMeta,
-      url: `https://1m-lcei.github.io/articles/${id}/`,
-    });
-    await checkMetadata(
-      path.join(fixture, "dist", "articles", id, "index.html"),
-      {
-        ...articleMeta,
-        noindex: true,
-      },
-    );
-  }
-  await metadataContext.close();
-  checks.push(
-    "Isolated published and preview article HTML preserves escaped titles/descriptions and correct article metadata",
-  );
 
   async function noOverflow(label) {
     const sizes = await page.evaluate(() => ({
@@ -1346,151 +1097,6 @@ try {
   });
 
   const motionMetrics = [];
-  const activeSways = (target) =>
-    target
-      .locator("[data-work-card]")
-      .evaluateAll((cards) =>
-        cards.reduce(
-          (count, card) =>
-            count +
-            card
-              .getAnimations()
-              .filter(
-                (animation) =>
-                  animation.animationName === "work-card-sway" &&
-                  animation.playState !== "finished",
-              ).length,
-          0,
-        ),
-      );
-  async function observeCardSway(target, label) {
-    await target.waitForFunction(() =>
-      Array.from(document.querySelectorAll("[data-work-card]")).some((card) =>
-        card
-          .getAnimations()
-          .some((animation) => animation.animationName === "work-card-sway"),
-      ),
-    );
-    const observation = await target.evaluate(async () => {
-      const card = Array.from(
-        document.querySelectorAll("[data-work-card]"),
-      ).find((node) => !node.closest("[data-work-item]").hidden);
-      const item = card.closest("[data-work-item]");
-      const pin = item.querySelector(".work-pin");
-      // Observe the whole short cycle even when CI delays the browser round-trip.
-      const sway = card
-        .getAnimations()
-        .find((animation) => animation.animationName === "work-card-sway");
-      sway.currentTime = 0;
-      const duration = sway.effect.getTiming().duration;
-      const samples = [];
-      const started = performance.now();
-      for (;;) {
-        const style = getComputedStyle(card);
-        const matrix = new DOMMatrix(style.transform);
-        const origin = style.transformOrigin.split(" ").map(Number.parseFloat);
-        const pinBounds = pin.getBoundingClientRect();
-        const itemBounds = item.getBoundingClientRect();
-        const bottomBounds = card
-          .querySelector(".card-bottom")
-          .getBoundingClientRect();
-        const animation = card
-          .getAnimations()
-          .find((value) => value.animationName === "work-card-sway");
-        samples.push({
-          elapsed: performance.now() - started,
-          angle: (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI,
-          animationTime: animation?.currentTime ?? null,
-          pinX: pinBounds.x + pinBounds.width / 2,
-          pinY: pinBounds.y + pinBounds.height / 2,
-          pivotX: itemBounds.x + card.offsetLeft + origin[0],
-          pivotY: itemBounds.y + card.offsetTop + origin[1],
-          bottomX: bottomBounds.x + bottomBounds.width / 2,
-          staticRotate: style.rotate,
-        });
-        if (!animation) break;
-        if (performance.now() - started > duration * 3)
-          throw new Error("Paper sway did not settle");
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      }
-      return { samples, duration };
-    });
-    const { samples, duration } = observation;
-    assert.equal(duration, 1000, `${label}: relaxed cycle duration`);
-    assert(
-      Math.abs(Math.abs(samples[0].angle) - 0.85) < 0.001,
-      `${label}: starts from a side`,
-    );
-    const pinsX = samples.map((sample) => sample.pinX);
-    const pinsY = samples.map((sample) => sample.pinY);
-    const angles = samples.map((sample) => Math.abs(sample.angle));
-    assert(
-      Math.max(...pinsX) - Math.min(...pinsX) < 0.1,
-      `${label}: pin horizontal movement`,
-    );
-    assert(
-      Math.max(...pinsY) - Math.min(...pinsY) < 0.1,
-      `${label}: pin vertical movement`,
-    );
-    assert(
-      samples.every(
-        (sample) =>
-          Math.hypot(sample.pivotX - sample.pinX, sample.pivotY - sample.pinY) <
-          0.15,
-      ),
-      `${label}: paper must rotate around pin center`,
-    );
-    assert(
-      Math.max(...angles) > 0.25 && Math.max(...angles) <= 0.86,
-      `${label}: subtle visible amplitude`,
-    );
-    assert(
-      samples.some((sample) => sample.angle > 0.1) &&
-        samples.some((sample) => sample.angle < -0.1),
-      `${label}: paper must swing both ways`,
-    );
-    assert(
-      new Set(samples.map((sample) => sample.staticRotate)).size === 1,
-      `${label}: static tilt must be preserved`,
-    );
-    const early = samples
-      .filter(
-        (sample) =>
-          sample.animationTime !== null &&
-          sample.animationTime < duration * 0.5,
-      )
-      .map((sample) => Math.abs(sample.angle));
-    const late = samples
-      .filter(
-        (sample) =>
-          sample.animationTime !== null &&
-          sample.animationTime > duration * 0.6,
-      )
-      .map((sample) => Math.abs(sample.angle));
-    assert(
-      early.length &&
-        late.length &&
-        Math.max(...late) < Math.max(...early) * 0.7,
-      `${label}: late sway must decay`,
-    );
-    assert(
-      Math.abs(samples.at(-1).angle) < 0.001,
-      `${label}: final animated rotation must be zero`,
-    );
-    assert.equal(await activeSways(target), 0);
-    const result = {
-      label,
-      duration,
-      samples,
-      maximumAngle: Math.max(...angles),
-      pinDrift: Math.max(
-        Math.max(...pinsX) - Math.min(...pinsX),
-        Math.max(...pinsY) - Math.min(...pinsY),
-      ),
-    };
-    motionMetrics.push(result);
-  }
-
   await page.emulateMedia({ reducedMotion: "no-preference" });
   assert.equal(
     await activeSways(page),
@@ -1527,7 +1133,7 @@ try {
       ),
       "Starting sides alternate in display order",
     );
-    await observeCardSway(page, `Sway ${width}px`);
+    motionMetrics.push(await observeCardSway(page, `Sway ${width}px`));
     motionMetrics.at(-1).startAngles = startAngles;
     await noOverflow(`Settled sway ${width}px`);
     checks.push(
@@ -1588,7 +1194,7 @@ try {
       .count(),
     0,
   );
-  await observeCardSway(page, "Rapid filter/sort/clear");
+  motionMetrics.push(await observeCardSway(page, "Rapid filter/sort/clear"));
   assert.deepEqual(
     await page
       .locator(".work-card:visible")
@@ -2604,7 +2210,9 @@ try {
   await touchPage.goto(main);
   await touchPage.emulateMedia({ reducedMotion: "no-preference" });
   await setWorkOrder(touchPage, "newest", "tap");
-  await observeCardSway(touchPage, "Touch paper sway 390px");
+  motionMetrics.push(
+    await observeCardSway(touchPage, "Touch paper sway 390px"),
+  );
   await touchPage.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await activeSways(touchPage), 0);
   checks.push(
