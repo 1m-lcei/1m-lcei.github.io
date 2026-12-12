@@ -38,9 +38,17 @@ ${flag}
   await rejects(
     {
       "memo.md": valid,
-      "second.md": valid.replace("draft: false", "draft: false\nslug: /memo/"),
+      "second.md": valid.replace("draft: false", "draft: false\nslug: /Memo/"),
     },
-    /Duplicate article ID "memo"/,
+    /Duplicate article ID "memo"/i,
+  );
+  await rejects(
+    { "invalid.md": post("2024-02-29", 'draft: false\nslug: "c#-memo"') },
+    /Invalid article ID/,
+  );
+  await rejects(
+    { "empty.md": valid.replace("title: QA", 'title: "   "') },
+    /InvalidContentEntryDataError/,
   );
   for (const date of ["", "null", '""', "2025-02-29"]) {
     await rejects({ "invalid.md": post(date) }, (error) => {

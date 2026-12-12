@@ -21,6 +21,7 @@ export const publishedPostLoader = {
 
     async function sync() {
       const sources = new Map();
+      const routes = new Map();
       for await (const entry of glob("**/*.md", { cwd: directory })) {
         const filename = path.join(directory, entry);
         const source = await readFile(filename, "utf8");
@@ -51,17 +52,21 @@ export const publishedPostLoader = {
         const segments = rawId.split("/").filter(Boolean);
         if (
           !segments.length ||
+          /[?#%\\]/.test(rawId) ||
           segments.some((part) => part === "." || part === "..")
         ) {
           throw new Error(`Invalid article ID "${rawId}" in ${filename}`);
         }
         const id = segments.join("/");
-        const previous = sources.get(id);
+        // Windows can otherwise overwrite a second page whose ID differs only in case.
+        const key = id.toLowerCase();
+        const previous = routes.get(key);
         if (previous) {
           throw new Error(
-            `Duplicate article ID "${id}": ${previous.filename} and ${filename}`,
+            `Duplicate article ID "${id}": ${previous} and ${filename}`,
           );
         }
+        routes.set(key, filename);
         sources.set(id, {
           filename,
           source,

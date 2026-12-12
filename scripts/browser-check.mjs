@@ -493,7 +493,7 @@ try {
   })) {
     const segments = file.split(/[\\/]/).slice(0, -1);
     if (segments.length === 0) continue;
-    const slug = segments.map(encodeURIComponent).join("/");
+    const slug = encodeURI(segments.join("/"));
     productionDetails.set(`${articleListPath}${slug}/`, {
       id: segments.join("/"),
       file: path.join(articleDirectory, file),
@@ -2199,6 +2199,13 @@ try {
   );
   await localLinksAndAssets();
   await audit("Production article list");
+  for (const href of productionArticlePaths) {
+    const response = await page.goto(new URL(href, main).href);
+    assert.equal(response.status(), 200, href);
+    await localLinksAndAssets();
+  }
+  if (productionArticlePaths.length)
+    checks.push("Production article links, anchors and images resolve locally");
 
   await page.goto(`${emptySite}articles/`);
   await assertArticleList(page, []);

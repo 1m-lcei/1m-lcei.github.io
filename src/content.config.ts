@@ -18,8 +18,8 @@ const publicationDate = z.union([
 const posts = defineCollection({
   loader: publishedPostLoader,
   schema: z.object({
-    title: z.string().min(1),
-    description: z.string().min(1),
+    title: z.string().trim().min(1),
+    description: z.string().trim().min(1),
     date: publicationDate,
     draft: z.literal(false),
     tags: z

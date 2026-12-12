@@ -8,7 +8,5 @@ export function localHref(path = ""): string {
 }
 
 export function articleHref(id: string): string {
-  return localHref(
-    `articles/${id.split("/").map(encodeURIComponent).join("/")}/`,
-  );
+  return localHref(`articles/${encodeURI(id)}/`);
 }
