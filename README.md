@@ -8,6 +8,8 @@ Webツールと外部記事を共通カード一覧に置く静的ポータル�
 
 Bun・依存は `package.json` / `bun.lock` に合わせる。TypeScriptは `@astrojs/check` のpeer条件に対応する6系を維持する。
 
+SVGO 4.1.0 と css-select 6.0.0 が要求する css-what 7系には既知の問題があるため、`overrides` で修正版の8.1.0を指定している。上位依存の更新時に `bun why css-what` で両経路を確認し、指定なしで修正版になる段階で解除する。解除時も `bun audit` と `bun run verify` で再確認する。
+
 ```sh
 bun install --frozen-lockfile
 bun run dev          # http://127.0.0.1:4321/
