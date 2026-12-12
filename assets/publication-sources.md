@@ -4,6 +4,8 @@
 
 | 成果物 | publishedAt | 精度と根拠 |
 | --- | --- | --- |
+| ペロ決算 次の一手＆CPU対戦 | `2026-11-29T13:25:47Z` | UTC・秒。[初回Pages deployment成功ステータス](https://api.github.com/repos/1m-lcei/ba-schale-im-bmf-pve/deployments/8145714126/statuses)の成功時刻 |
+| SchaleImRunner | `2026-11-29T10:16:07Z` | UTC・秒。配布先はGitHubのリポジトリ。[mainブランチの作成イベント](https://api.github.com/repos/1m-lcei/SchaleImRunner/activity?activity_type=branch_creation&ref=refs%2Fheads%2Fmain)を初回公開pushの記録として採用。イベント単独ではリポジトリの公開範囲の変更履歴までは確定できない |
 | BoringAvatarsSharp | `2026-10-10T01:20:16Z` | UTC・秒。2026-10-10に全2件のPages deploymentとギャラリーのHTTP 200を確認。[初回Pages deployment成功ステータス](https://api.github.com/repos/1m-lcei/BoringAvatarsSharp/deployments/6974312039/statuses)の `created_at` |
 | kuto-measure | `2026-09-26T11:06:47Z` | UTC・秒。[初回Pages deployment成功ステータス](https://api.github.com/repos/1m-lcei/kuto-measure/deployments/6678046805/statuses)の `created_at` |
 | image-rect-picker | `2026-09-23T15:05:57Z` | UTC・秒。[初回Pages deployment成功ステータス](https://api.github.com/repos/1m-lcei/image-rect-picker/deployments/6617276739/statuses)の `created_at` |

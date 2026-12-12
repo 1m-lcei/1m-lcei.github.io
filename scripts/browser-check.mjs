@@ -109,15 +109,22 @@ for (const work of works) {
   if (work.publishedAt === null) {
     assert.equal(work.publicationSource, null);
   } else {
+    assert(new URL(work.publicationSource.url).protocol === "https:");
+    assert.equal(
+      work.publicationSource.precision,
+      work.publishedAt.includes(".") ? "millisecond" : "second",
+    );
     assert.match(
       work.publishedAt,
-      /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/,
-    );
-    assert(new URL(work.publicationSource.url).protocol === "https:");
-    assert(
-      ["second", "millisecond"].includes(work.publicationSource.precision),
+      /T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/,
     );
   }
+  const { crop, width, height } = work.preview;
+  assert(crop.x >= 0 && crop.y >= 0 && crop.width > 0 && crop.height > 0);
+  assert(
+    crop.x + crop.width <= width && crop.y + crop.height <= height,
+    work.id,
+  );
 }
 assert.equal(
   new Set(expectedWorks).size,
@@ -170,9 +177,15 @@ assert.deepEqual(
   stableBefore,
   "Sorting must not mutate the input",
 );
-assert.throws(
-  () => sortWorksByPublishedAt([{ publishedAt: "invalid" }]),
-  TypeError,
+for (const publishedAt of [
+  "invalid",
+  "2026-02-30T08:00:00Z",
+  "2024-02-29T00:00:00",
+]) {
+  assert.throws(() => sortWorksByPublishedAt([{ publishedAt }]), TypeError);
+}
+assert.doesNotThrow(() =>
+  sortWorksByPublishedAt([{ publishedAt: "2024-02-29T00:00:00Z" }]),
 );
 checks.push(
   "Publication timestamps and sources are explicit; newer instants sort first, equal instants across time zones and unknown dates keep their input order",

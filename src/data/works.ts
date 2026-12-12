@@ -1,3 +1,5 @@
+import { z } from "astro/zod";
+
 export const workCategories = [
   "ツール",
   "ゲーム",
@@ -275,16 +277,22 @@ export const works: Work[] = [
   },
 ];
 
+const publicationInstant = z.iso.datetime({ offset: true });
+
 /** Unknown dates stay last; equal instants retain the supplied order. */
 export function sortWorksByPublishedAt<
   T extends { publishedAt: string | null },
 >(items: readonly T[]): T[] {
   return items
     .map((work, index) => {
-      const timestamp =
-        work.publishedAt === null ? null : Date.parse(work.publishedAt);
-      if (timestamp !== null && !Number.isFinite(timestamp)) {
-        throw new TypeError("Invalid work publication timestamp");
+      const value = work.publishedAt;
+      if (value === null) return { work, index, timestamp: null };
+      const timestamp = Date.parse(value);
+      if (
+        !publicationInstant.safeParse(value).success ||
+        !Number.isFinite(timestamp)
+      ) {
+        throw new TypeError(`Invalid work publication timestamp: ${value}`);
       }
       return { work, index, timestamp };
     })
