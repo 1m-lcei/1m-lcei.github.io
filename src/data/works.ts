@@ -43,7 +43,6 @@ export interface Work {
     width: number;
     height: number;
     alt: string;
-    nativeSize?: boolean;
     crop: { x: number; y: number; width: number; height: number };
   };
   tone: "blue" | "green" | "rose" | "amber";
@@ -245,7 +244,6 @@ export const works: Work[] = [
       width: 1002,
       height: 457,
       alt: "PS09の戦略ごとに、全備品の回収に必要な平均開封回数を比較した検証結果表の一部",
-      nativeSize: true,
       crop: { x: 16, y: 117, width: 390, height: 197 },
     },
     tone: "amber",

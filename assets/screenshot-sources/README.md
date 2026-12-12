@@ -12,7 +12,18 @@ The user supplied these BMP files. ImageMagick 7.1.2-30 converted them to full-s
 
 PNG conversion uses `-strip -define png:compression-level=9`. AVIF uses `-strip -define heic:chroma=444 -define heic:speed=6 -quality 70`. Both formats keep the full source dimensions. CSS crops only the displayed viewport; `src/data/works.ts` records those reversible coordinates. The image element remains proportional, without stretching or enlargement beyond source pixels at the current normal viewport sizes.
 
-The measure crop emphasizes the reference circle, pins and distance line; the rectangle picker emphasizes the selected blue border and adjustment handles; the ladder shows the first five ranks; Nanidasu retains the enemy formation, question and selected answer. Browser verification checks all four AVIF selections, an unsupported-source PNG fallback, dimensions, alt text, lazy loading, exact copied build bytes and desktop/mobile layouts. Individual crop screenshots and `tool-image-results.json` are in `.cache/qa/`.
+The measure crop emphasizes the reference circle, pins and distance line. The rectangle picker emphasizes the selected blue border and adjustment handles. The ladder shows the first five ranks. Nanidasu retains the enemy formation, question and selected answer. Browser verification checks every card's AVIF selection, PNG fallback, dimensions, alt text, lazy loading, copied bytes and desktop/mobile layouts. Individual crop screenshots and `work-image-results.json` are in `.cache/qa/<browser>/`.
+
+## December 2026 additions
+
+The two original PNGs match the local capture files byte for byte. Both AVIF copies keep the PNG dimensions. The capture sources differ from the earlier BMPs.
+
+| Work | Capture | Full size | PNG bytes | AVIF bytes | Visible region (x, y, width, height) |
+| --- | --- | --- | ---: | ---: | --- |
+| perokessan | Local build of `ba-schale-im-bmf-pve`, active CPU duel after opening cells on the player board | 860 × 800 | 73535 | 25188 | 195, 168, 654, 327 |
+| schale-im-runner | The PS09 results table from `SchaleImRunner/results/main/detailed-analysis.md`, rendered locally from the Markdown | 1002 × 457 | 80255 | 53192 | 16, 117, 390, 197 |
+
+All previews fit the entire selected region inside the frame and stop scaling at the source pixel size. This keeps both comparison columns visible on narrow cards while preserving the original desktop table.
 
 ## External article artwork
 

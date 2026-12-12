@@ -12,7 +12,11 @@ import {
   works,
 } from "../src/data/works.ts";
 import { brandName, siteDescription, siteName } from "../src/lib/site.ts";
-import { checkLargeText, checkTagFocus } from "./check-work-layout.mjs";
+import {
+  checkLargeText,
+  checkSocialIcons,
+  checkTagFocus,
+} from "./check-work-layout.mjs";
 import {
   createFixtureDirectory,
   createPreviewFixture,
@@ -1075,6 +1079,7 @@ try {
       );
       assert(bounds.y <= outer.y + outer.height / 4);
       for (const part of [
+        card.locator("h2"),
         card.locator(".work-tags"),
         card.locator(".work-preview"),
         card.locator("..").locator(".work-pin"),
@@ -1129,7 +1134,7 @@ try {
     );
     for (const metric of metrics) {
       const preview = works.find((work) => work.id === metric.id).preview;
-      const { crop, nativeSize } = preview;
+      const { crop } = preview;
       const ratio = crop.width / crop.height;
       const scale = metric.imageWidth / preview.width;
       assert(Math.abs(metric.frameWidth / metric.frameHeight - 2) < 0.001);
@@ -1144,21 +1149,19 @@ try {
             preview.width / preview.height,
         ) < 0.01,
       );
-      if (nativeSize) {
-        assert(
-          Math.abs(metric.imageWidth - preview.width) < 0.1,
-          `${metric.id} must retain its original pixel size at ${label}`,
-        );
-      }
-      const visibleWidth = nativeSize
-        ? Math.min(crop.width, metric.frameWidth, metric.frameHeight * ratio)
-        : crop.width;
+      const fittedWidth = Math.min(
+        crop.width,
+        metric.frameWidth,
+        metric.frameHeight * ratio,
+      );
+      assert(
+        Math.abs(metric.viewportWidth - fittedWidth) < 0.1,
+        `${metric.id} at ${label}`,
+      );
       assert(Math.abs(-metric.left / scale - crop.x) < 1);
       assert(Math.abs(-metric.top / scale - crop.y) < 1);
-      assert(Math.abs(metric.viewportWidth / scale - visibleWidth) < 1);
-      assert(
-        Math.abs(metric.viewportHeight / scale - visibleWidth / ratio) < 1,
-      );
+      assert(Math.abs(metric.viewportWidth / scale - crop.width) < 1);
+      assert(Math.abs(metric.viewportHeight / scale - crop.height) < 1);
     }
     frameMetrics.push({ label, metrics });
   }
@@ -1925,6 +1928,7 @@ try {
   );
 
   const socials = page.locator(".social-links a");
+  await checkSocialIcons(page);
   assert.equal(await socials.count(), 2);
   assert.deepEqual(
     await socials.evaluateAll((nodes) => nodes.map((node) => node.href)),

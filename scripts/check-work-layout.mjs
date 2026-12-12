@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
+export async function checkSocialIcons(page) {
+  const clipped = await page.evaluate(async () => {
+    const url = document.querySelector(".social-link use").getAttribute("href");
+    const source = await (await fetch(url)).text();
+    const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    document.body.append(svg);
+    try {
+      return [...document.querySelectorAll(".social-link use")].flatMap(
+        (use) => {
+          const id = use.getAttribute("href").split("#")[1];
+          const symbol = doc.getElementById(id);
+          const box = symbol.viewBox.baseVal;
+          svg.replaceChildren(...document.importNode(symbol, true).children);
+          const path = svg.getBBox();
+          return path.x < box.x ||
+            path.y < box.y ||
+            path.x + path.width > box.x + box.width ||
+            path.y + path.height > box.y + box.height
+            ? [id]
+            : [];
+        },
+      );
+    } finally {
+      svg.remove();
+    }
+  });
+  assert.deepEqual(clipped, [], "Social icon paths must fit their viewBox");
+}
+
 export async function checkTagFocus(page, works) {
   const last = works.at(-1);
   const matches = (tag) =>

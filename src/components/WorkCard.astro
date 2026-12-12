@@ -20,14 +20,14 @@ const publicationDateParts = work.tags.includes("記事") && work.publishedAt !=
 const publicationDate = publicationDateParts
   ? `${publicationDateParts.year}年${publicationDateParts.month}月${publicationDateParts.day}日`
   : null;
-const { crop, nativeSize } = preview;
+const { crop } = preview;
 const fitWidth = `${Math.min(100, (crop.width / crop.height / 2) * 100)}%`;
 const previewStyle = [
-  `--preview-fit-width: ${nativeSize ? `min(${fitWidth}, ${crop.width}px)` : fitWidth}`,
+  `--preview-fit-width: min(${fitWidth}, ${crop.width}px)`,
   `--preview-ratio: ${crop.width} / ${crop.height}`,
-  `--preview-width: ${nativeSize ? `${preview.width}px` : `${(preview.width / crop.width) * 100}%`}`,
-  `--preview-left: ${nativeSize ? `${-crop.x}px` : `${(-crop.x / crop.width) * 100}%`}`,
-  `--preview-top: ${nativeSize ? `${-crop.y}px` : `${(-crop.y / crop.height) * 100}%`}`,
+  `--preview-width: ${(preview.width / crop.width) * 100}%`,
+  `--preview-left: ${(-crop.x / crop.width) * 100}%`,
+  `--preview-top: ${(-crop.y / crop.height) * 100}%`,
 ].join(";");
 ---
 <li class:list={["work-item", `tone-${work.tone}`]} data-work-item data-work-index={order} data-work-recommended={work.recommended ? "true" : undefined} data-work-tags={JSON.stringify(work.tags)} data-work-published-at={work.publishedAt}>

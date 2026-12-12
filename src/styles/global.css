@@ -379,7 +379,7 @@
     flex-direction: column;
     inline-size: 100%;
     box-sizing: border-box;
-    padding: 1.6rem 1.9rem 1.3rem;
+    padding: 2.25rem 1.9rem 1.3rem;
     text-decoration: none;
     transition: filter 160ms ease;
     transform-origin: 50% var(--work-pivot-y);
@@ -567,15 +567,14 @@
     cursor: pointer;
   }
   .work-recommendation {
-    --recommendation-size: 2.75rem;
+    --recommendation-size: 1.85rem;
     position: absolute;
-    inset-block-start: 0.65rem;
-    inset-inline-end: 0.75rem;
+    inset-block-start: 0.125rem;
+    inset-inline-end: 0.5rem;
     inline-size: var(--recommendation-size);
     block-size: var(--recommendation-size);
     z-index: 0;
-    color: #c55135;
-    opacity: 0.24;
+    color: #b6462e;
     rotate: -4deg;
     pointer-events: none;
   }
@@ -936,7 +935,7 @@
   }
   @media (max-width: 38rem) {
     .work-card {
-      padding: 1.4rem;
+      padding: 2.25rem 1.4rem 1.4rem;
     }
     .work-heading {
       gap: 0.8rem;
